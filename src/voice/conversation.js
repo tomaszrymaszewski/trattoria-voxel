@@ -197,9 +197,14 @@ export function createConversation({ uiRoot }) {
         const content = (msg.content || '').trim();
         if (!content) break;
         if (msg.role === 'user') {
-          setBubble(you, content);
+          const last = history[history.length - 1];
+          if (lastRole === 'user' && last?.role === 'user') {
+            last.content += ` ${content}`; // utterance split at a pause into several messages
+          } else {
+            pushHistory('user', content);
+          }
+          setBubble(you, history[history.length - 1].content);
           setBubble(marco, '', { pending: true });
-          pushHistory('user', content);
           dropAgentAudio = false;
           if (!pressing) setState('thinking');
           wait(NO_REPLY_MS, () => {

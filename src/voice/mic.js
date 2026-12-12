@@ -49,7 +49,7 @@ export function micErrorMessage(err) {
     case 'NotReadableError':
       return 'Microphone is busy or unavailable (used by another app?).';
     default:
-      return err?.message || 'Could not start the microphone.';
+      return `Could not start the microphone${err?.message ? ` (${err.message})` : ''}. Check that mic access is allowed for this site.`;
   }
 }
 

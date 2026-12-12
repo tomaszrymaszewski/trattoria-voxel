@@ -1,0 +1,91 @@
+// Grid constants + instanced voxel builder.
+//
+// Scale: 1 voxel = 0.5 m everywhere. Grid cell (i, j) on the ground covers voxel x in [i, i+1],
+// z in [j, j+1]; height level k covers y in [k, k+1] (voxel units). y = 0 is ground level.
+// Sub-voxel detail (bottles, flowers, cloth checks) uses scaled boxes in the same InstancedMesh.
+import * as THREE from 'three';
+
+export const S = 0.5; // metres per voxel
+export const GW = 88; // grid width (x, cells)
+export const GD = 80; // grid depth (z, cells)
+export const BW = 22; // trattoria footprint (cells)
+export const BD = 16;
+export const BX0 = GW / 2 - BW / 2; // building min cell x
+export const BZ0 = GD / 2 - BD / 2 - 4; // building min cell z (front faces +z, towards camera)
+export const WALL_H = 7;
+
+export const toX = (i) => (i - GW / 2) * S;
+export const toZ = (j) => (j - GD / 2) * S;
+export const toY = (k) => k * S;
+export const cellX = (x) => Math.floor(x / S + GW / 2);
+export const cellZ = (z) => Math.floor(z / S + GD / 2);
+
+const _c = new THREE.Color();
+const _hsl = { h: 0, s: 0, l: 0 };
+
+// Colour with small random HSL jitter (seeded).
+export function shade(hex, rng, l = 0.06, s = 0.04, h = 0.01) {
+  const c = new THREE.Color(hex);
+  c.getHSL(_hsl);
+  c.setHSL(
+    _hsl.h + (rng.next() - 0.5) * h,
+    Math.min(1, Math.max(0, _hsl.s + (rng.next() - 0.5) * s)),
+    Math.min(1, Math.max(0, _hsl.l + (rng.next() - 0.5) * l)),
+  );
+  return c;
+}
+
+export const BOX = new THREE.BoxGeometry(1, 1, 1);
+
+export class VoxelSet {
+  constructor() {
+    this.items = [];
+  }
+  // Box with min corner (i, k, j) and size (sx, sy, sz) in voxel units.
+  box(i, k, j, sx, sy, sz, color, mul = 1, rotY = 0) {
+    const c = color instanceof THREE.Color ? color : _c.set(color);
+    this.items.push(i, k, j, sx, sy, sz, c.r * mul, c.g * mul, c.b * mul, rotY);
+  }
+  vox(i, k, j, color) {
+    this.box(i, k, j, 1, 1, 1, color);
+  }
+  get count() {
+    return this.items.length / 10;
+  }
+  build(material, { cast = true, receive = true } = {}) {
+    const n = Math.max(1, this.count);
+    const mesh = new THREE.InstancedMesh(BOX, material, n);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
+    const it = this.items;
+    for (let n2 = 0, o = 0; o < it.length; n2++, o += 10) {
+      const [i, k, j, sx, sy, sz, r, g, b, ry] = it.slice(o, o + 10);
+      p.set(toX(i + sx / 2), toY(k + sy / 2), toZ(j + sz / 2));
+      s.set(sx * S, sy * S, sz * S);
+      q.setFromEuler(e.set(0, ry, 0));
+      mesh.setMatrixAt(n2, m.compose(p, q, s));
+      mesh.setColorAt(n2, c.setRGB(r, g, b));
+    }
+    if (this.count === 0) mesh.count = 0;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = cast;
+    mesh.receiveShadow = receive;
+    mesh.computeBoundingSphere();
+    return mesh;
+  }
+}
+
+// Ground/collision grid shared by generation, collision and gameplay.
+export const T_GRASS = 0, T_COBBLE = 1, T_PATH = 2, T_BUILDING = 3;
+
+export function createGrid() {
+  return {
+    h: new Int8Array(GW * GD), // terrain height level (top of ground at y = h voxels)
+    blocked: new Uint8Array(GW * GD),
+    type: new Uint8Array(GW * GD),
+    flatDist: new Uint8Array(GW * GD), // distance (cells) to path / cobble / building
+  };
+}
+export const gidx = (i, j) => j * GW + i;
+export const inGrid = (i, j) => i >= 0 && j >= 0 && i < GW && j < GD;

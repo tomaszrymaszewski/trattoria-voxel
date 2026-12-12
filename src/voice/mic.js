@@ -1,4 +1,5 @@
 // Microphone capture -> mono linear16 PCM at a fixed rate, via an AudioWorklet.
+import { settings } from '../game/settings.js';
 // Emits fixed-size Int16Array chunks continuously (driven by the audio clock) while started.
 
 const WORKLET = `
@@ -70,9 +71,19 @@ export function createMic({ targetRate, chunkSamples, onChunk }) {
     if (!ctx.audioWorklet) throw new Error('This browser does not support AudioWorklet (needed for the microphone).');
     const my = epoch;
     pending = (async () => {
-      const s = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+      let s;
+      try {
+        s = await navigator.mediaDevices.getUserMedia({
+          audio: settings.micId ? { ...base, deviceId: { exact: settings.micId } } : base,
+        });
+      } catch (err) {
+        // The saved microphone is unplugged: fall back to the system default instead of failing.
+        if (settings.micId && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
+          console.warn('[mic] saved microphone not available, using default');
+          s = await navigator.mediaDevices.getUserMedia({ audio: base });
+        } else throw err;
+      }
       try {
         if (!workletLoaded.has(ctx)) {
           const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));

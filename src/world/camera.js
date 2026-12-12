@@ -27,5 +27,13 @@ export function createFollowCamera(aspect) {
     camera.lookAt(look);
   }
 
-  return { camera, update, snap };
+  // Slow attract-mode orbit around a point (title screen).
+  function orbit(t, c, radius = 24, height = 13) {
+    const a = t * 0.07 + 0.5;
+    camera.position.set(c.x + Math.sin(a) * radius, height, c.z + Math.cos(a) * radius);
+    look.set(c.x, 1.2, c.z);
+    camera.lookAt(look);
+  }
+
+  return { camera, update, snap, orbit };
 }

@@ -1,4 +1,4 @@
-// Entry point (task T1: visuals). Seeded voxel trattoria, player, Marco, post-processing.
+// Entry point: renderer, game loop, start screen / pause flow, saving.
 import * as THREE from 'three';
 import { createConversation } from './voice/conversation.js';
 import { seedFromUrl } from './world/rng.js';
@@ -7,10 +7,11 @@ import { createPlayer } from './world/player.js';
 import { createMarco } from './world/marco.js';
 import { createFollowCamera } from './world/camera.js';
 import { createPostFX } from './world/postfx.js';
-import { S } from './world/voxels.js';
-
-const seed = seedFromUrl();
-console.log(`[trattoria] seed ${seed}  (use ?seed=${seed} to revisit)`);
+import { S, cellX, cellZ, gidx, GW, GD } from './world/voxels.js';
+import { createMenus } from './ui/menu.js';
+import { getProfile, setProfile } from './game/session.js';
+import { loadSave, writeSave, clearSave } from './game/save.js';
+import { createState, resetState, restoreState, serializeState } from './game/state.js';
 
 // ---- renderer / scene ------------------------------------------------------------------
 const app = document.getElementById('app');
@@ -42,52 +43,192 @@ sun.shadow.normalBias = 0.025;
 scene.add(sun, sun.target);
 scene.add(new THREE.HemisphereLight('#cdd5ef', '#6a5238', 1.3));
 
-// ---- world ----------------------------------------------------------------------------
-const world = buildWorld(scene, seed);
-const { grid, info, fadeGroup } = world;
+// ---- game state / save -------------------------------------------------------------------
+const urlSeedParam = new URLSearchParams(location.search).get('seed'); // explicit ?seed= wins over the save
+const save0 = loadSave();
+let seed = urlSeedParam === null && save0 ? save0.seed : seedFromUrl();
+const state = createState();
+state.seed = seed;
+let dirty = false;
 
-const pointLights = info.lamps.map((p) => {
-  const l = new THREE.PointLight('#ffb867', 4.5, 7, 2);
-  l.position.copy(p);
-  scene.add(l);
-  return l;
-});
-const candleLight = new THREE.PointLight('#ffa040', 1.4, 3.5, 2);
-if (info.candle) {
-  candleLight.position.copy(info.candle);
-  scene.add(candleLight);
+// ---- world (rebuilt when the seed changes) ---------------------------------------------------
+let world = null, grid = null, info = null, fadeGroup = null;
+let marco = null;
+let pointLights = [], candleLight = null;
+const player = createPlayer(scene, new THREE.Vector3());
+const cam = createFollowCamera(window.innerWidth / window.innerHeight);
+const fx = createPostFX(renderer, scene, cam.camera);
+const spawn = new THREE.Vector3();
+const center = new THREE.Vector3();
+
+function disposeObject(o) {
+  o.traverse((c) => { if (c.geometry) c.geometry.dispose(); });
 }
 
-const spawn = new THREE.Vector3(info.doorCenter.x, 0, info.doorCenter.z + 2.2);
-const player = createPlayer(scene, spawn);
-const marco = createMarco(scene, info.marcoPos);
-const cam = createFollowCamera(window.innerWidth / window.innerHeight);
-cam.snap(spawn);
-const fx = createPostFX(renderer, scene, cam.camera);
+function loadWorld(newSeed) {
+  if (world) {
+    world.dispose();
+    pointLights.forEach((l) => scene.remove(l));
+    scene.remove(candleLight);
+    if (marco) { scene.remove(marco.group); disposeObject(marco.group); }
+  }
+  seed = newSeed;
+  console.log(`[trattoria] seed ${seed}  (use ?seed=${seed} to revisit)`);
+  world = buildWorld(scene, seed);
+  ({ grid, info, fadeGroup } = world);
+
+  pointLights = info.lamps.map((p) => {
+    const l = new THREE.PointLight('#ffb867', 4.5, 7, 2);
+    l.position.copy(p);
+    scene.add(l);
+    return l;
+  });
+  candleLight = new THREE.PointLight('#ffa040', 1.4, 3.5, 2);
+  if (info.candle) candleLight.position.copy(info.candle);
+  scene.add(candleLight);
+
+  spawn.set(info.doorCenter.x, 0, info.doorCenter.z + 2.2);
+  center.set(info.doorCenter.x, 0, info.doorCenter.z + 2);
+  marco = createMarco(scene, info.marcoPos);
+  placePlayer(spawn.x, spawn.z);
+  seedLabel.textContent = `seed ${seed}`;
+}
+
+function placePlayer(x, z) {
+  player.group.position.set(x, 0, z);
+  cam.snap(player.group.position);
+}
 
 // ---- UI -------------------------------------------------------------------------------
-const conv = createConversation({ uiRoot: ui });
+const conv = createConversation({
+  uiRoot: ui,
+  getProfile,
+  onHistory: () => { dirty = true; },
+});
 const prompt = document.createElement('div');
 prompt.className = 'talk-prompt';
 prompt.innerHTML = '<kbd>E</kbd> to talk';
 ui.appendChild(prompt);
 const seedLabel = document.createElement('div');
 seedLabel.className = 'seed-label';
-seedLabel.textContent = `seed ${seed}`;
 ui.appendChild(seedLabel);
+
+// ---- flow: title -> playing <-> paused ------------------------------------------------------
+let mode = 'title';
+
+function resumable() {
+  const sv = loadSave();
+  return sv && sv.seed === seed ? sv : null;
+}
+
+function showTitle() {
+  mode = 'title';
+  conv.close();
+  keys.clear();
+  const sv = resumable();
+  const other = loadSave();
+  menus.showTitle({
+    hasSave: !!sv,
+    saveInfo: sv ? `Saved game · day ${sv.day || 1}` : '',
+    urlSeedNote: !sv && other ? `Playing seed ${seed} starts a new game (your saved game uses seed ${other.seed}).` : '',
+  });
+}
+
+function saveNow() {
+  if (mode === 'title' && !dirty) return;
+  const p = player.group.position;
+  writeSave({
+    ...serializeState(state),
+    player: { x: p.x, z: p.z },
+    conversations: { marco: conv.getHistory() },
+  });
+  dirty = false;
+}
+
+function walkable(x, z) {
+  const i = cellX(x), j = cellZ(z);
+  return i >= 0 && j >= 0 && i < GW && j < GD && !grid.blocked[gidx(i, j)];
+}
+
+function beginPlay() {
+  mode = 'playing';
+  menus.hide();
+  cam.snap(player.group.position);
+}
+
+function startNewGame() {
+  // an explicit ?seed= is kept; otherwise a fresh random world
+  const next = urlSeedParam !== null ? seedFromUrl() : Math.floor(Math.random() * 1e9) >>> 0;
+  if (next !== seed || !world) loadWorld(next);
+  resetState(state, seed);
+  conv.setHistory([]);
+  placePlayer(spawn.x, spawn.z);
+  clearSave();
+  dirty = true;
+  saveNow();
+  beginPlay();
+}
+
+function continueGame(sv) {
+  restoreState(state, sv);
+  state.seed = seed;
+  conv.setHistory(sv.conversations?.marco);
+  const x = sv.player?.x, z = sv.player?.z;
+  if (Number.isFinite(x) && Number.isFinite(z) && walkable(x, z)) placePlayer(x, z);
+  else placePlayer(spawn.x, spawn.z);
+  beginPlay();
+}
+
+function pauseGame() {
+  mode = 'paused';
+  keys.clear();
+  saveNow();
+  menus.showPause();
+}
+
+function resumeGame() {
+  mode = 'playing';
+  menus.hide();
+}
+
+const menus = createMenus({
+  root: ui,
+  onPlay(profile) {
+    setProfile(profile);
+    const sv = resumable();
+    if (sv) continueGame(sv); else startNewGame();
+  },
+  onNewGame(profile) {
+    setProfile(profile);
+    startNewGame();
+  },
+  onResume: resumeGame,
+  onQuit() {
+    saveNow();
+    showTitle();
+  },
+});
 
 // ---- input ----------------------------------------------------------------------------
 const keys = new Set();
 const typing = (e) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
 let nearMarco = false;
 window.addEventListener('keydown', (e) => {
-  if (typing(e)) return;
+  if (e.code === 'Escape' && !e.repeat) {
+    if (mode === 'playing' && !conv.isOpen()) pauseGame(); // while talking, Esc only leaves the conversation
+    else if (menus.current() === 'settings') menus.showSettingsBack();
+    else if (mode === 'paused') resumeGame();
+    return;
+  }
+  if (mode !== 'playing' || typing(e)) return;
   if (e.code === 'Space') return; // reserved for the voice module (push-to-talk)
   keys.add(e.code);
   if (e.code === 'KeyE' && !e.repeat && nearMarco && !conv.isOpen()) conv.open();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
+document.addEventListener('visibilitychange', () => document.hidden && mode !== 'title' && saveNow());
+window.addEventListener('pagehide', () => mode !== 'title' && saveNow());
 
 // ---- resize ---------------------------------------------------------------------------
 window.addEventListener('resize', () => {
@@ -131,8 +272,8 @@ function updateShadowCamera(focus) {
 }
 
 const headV = new THREE.Vector3();
-function projectToScreen(world) {
-  headV.copy(world).project(cam.camera);
+function projectToScreen(p) {
+  headV.copy(p).project(cam.camera);
   const x = (headV.x * 0.5 + 0.5) * window.innerWidth;
   const y = (-headV.y * 0.5 + 0.5) * window.innerHeight;
   const onScreen = headV.z < 1 && headV.z > -1 && x >= 0 && x <= window.innerWidth && y >= 0 && y <= window.innerHeight;
@@ -141,27 +282,36 @@ function projectToScreen(world) {
 
 const isInside = (p) => p.x > info.bounds.minX && p.x < info.bounds.maxX && p.z > info.bounds.minZ && p.z < info.bounds.maxZ;
 
+// ---- boot -----------------------------------------------------------------------------
+loadWorld(seed);
+showTitle();
+
 // ---- loop -----------------------------------------------------------------------------
 const clock = new THREE.Clock();
-let t = 0;
+let t = 0, saveTimer = 0;
 const focus = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   t += dt;
+  const playing = mode === 'playing';
   const open = conv.isOpen();
   const speaking = open && conv.isSpeaking();
-
-  player.update(dt, keys, open, grid);
   const pp = player.group.position;
-  if (open) player.faceTowards(marco.group.position, dt);
-  const inside = isInside(pp);
+
+  if (playing) {
+    player.update(dt, keys, open, grid);
+    if (open) player.faceTowards(marco.group.position, dt);
+    saveTimer += dt;
+    if (saveTimer > 10) { saveTimer = 0; saveNow(); }
+  }
+  const inside = mode !== 'title' && isInside(pp);
   updateFade(dt, inside);
   marco.update(dt, t, pp, open, speaking);
+  nearMarco = playing && pp.distanceTo(marco.group.position) < 2.5;
 
-  nearMarco = pp.distanceTo(marco.group.position) < 2.5;
-
-  cam.update(dt, pp, inside);
-  focus.copy(pp);
+  if (mode === 'title') cam.orbit(t, center);
+  else if (playing) cam.update(dt, pp, inside);
+  focus.copy(mode === 'title' ? center : pp);
   updateShadowCamera(focus);
 
   // lamp + candle flicker
@@ -179,4 +329,10 @@ renderer.setAnimationLoop(() => {
 });
 
 // small debug handle (handy for screenshots / tuning)
-window.__trattoria = { seed, player, marco, conv, scene, renderer, S };
+window.__trattoria = {
+  get seed() { return seed; },
+  get world() { return world; },
+  get marco() { return marco; },
+  get mode() { return mode; },
+  player, conv, state, scene, renderer, menus,
+};

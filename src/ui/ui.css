@@ -1,0 +1,35 @@
+.menu-layer {
+  position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+  pointer-events: auto; background: radial-gradient(ellipse at center, rgba(30, 16, 8, 0.25), rgba(20, 10, 4, 0.7));
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; z-index: 50;
+}
+.menu-layer.open { display: flex; }
+.menu-card {
+  width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; box-sizing: border-box;
+  padding: 24px 26px; border-radius: 6px; color: #3a2414;
+  background: #fbf1da; border: 3px solid #b8793a; box-shadow: 0 6px 0 rgba(60, 30, 10, 0.4), 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+.menu-card[hidden] { display: none; }
+.menu-card h1 { margin: 0; font: 800 44px/1 Georgia, 'Times New Roman', serif; color: #a4382a; text-align: center; letter-spacing: 0.02em; }
+.menu-card h2 { margin: 0 0 14px; font: 700 24px/1.1 Georgia, serif; text-align: center; }
+.menu-sub { margin: 6px 0 18px; text-align: center; font-size: 13px; color: #7a5a3c; }
+.menu-card label { display: block; margin: 10px 0 0; font-size: 13px; font-weight: 600; color: #5a3a20; }
+.menu-card input, .menu-card select {
+  display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 9px 10px; font: 15px system-ui, sans-serif;
+  color: #3a2414; background: #fffaf0; border: 2px solid #d3b27c; border-radius: 4px;
+}
+.menu-card input:focus, .menu-card select:focus { outline: none; border-color: #a4382a; }
+.menu-note, .set-note, .menu-save { margin: 10px 0 0; font-size: 12px; line-height: 1.4; color: #7a5a3c; }
+.menu-save:empty, .set-note:empty { display: none; }
+.menu-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.menu-buttons.menu-col { flex-direction: column; margin-top: 0; }
+.menu-btn {
+  flex: 1 1 auto; padding: 11px 16px; font: 700 15px system-ui, sans-serif; color: #3a2414; cursor: pointer;
+  background: #f0d9a8; border: 2px solid #b8793a; border-radius: 4px; box-shadow: 0 3px 0 #b8793a;
+}
+.menu-btn[hidden] { display: none; }
+.menu-btn:hover { background: #f6e3ba; }
+.menu-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #b8793a; }
+.menu-primary { background: #c8472f; color: #fff6e6; border-color: #8c2a1a; box-shadow: 0 3px 0 #8c2a1a; }
+.menu-primary:hover { background: #d4543a; }
+.menu-primary:active { box-shadow: 0 1px 0 #8c2a1a; }

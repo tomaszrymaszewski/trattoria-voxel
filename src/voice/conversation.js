@@ -1,11 +1,12 @@
 // Owned by task T2 (voice). CONTRACT — keep this exact API:
 //
-// export function createConversation({ uiRoot }) -> {
+// export function createConversation({ uiRoot, getProfile?, onHistory? }) -> {
 //   open(): void            // enter conversation mode (called when player presses E near Marco)
 //   close(): void           // leave conversation mode (Esc also closes it internally)
 //   isOpen(): boolean       // main loop freezes player movement while true
 //   isSpeaking(): boolean   // true while Marco's reply audio is playing (for a talking animation)
 //   setAnchor(x, y, visible): void // called every frame with Marco's head position in CSS pixels; subtitles render there
+//   getHistory() / setHistory(list)  // transcript, for saving and loading
 // }
 //
 // Talks to the Deepgram Voice Agent through our server's /api/agent WebSocket proxy.
@@ -15,6 +16,7 @@ import './voice.css';
 import { createMic, micErrorMessage } from './mic.js';
 import { createPlayer } from './player.js';
 import { connectAgent } from './agent.js';
+import { applyOutputDevice } from '../game/audio.js';
 
 // Must match server/agent.js (INPUT_SAMPLE_RATE / OUTPUT_SAMPLE_RATE).
 const INPUT_RATE = 16000;
@@ -49,7 +51,9 @@ function el(tag, cls, html) {
   return e;
 }
 
-export function createConversation({ uiRoot }) {
+// Optional hooks: getProfile() -> {name, country} for the NPC prompt; onHistory(history) is called
+// whenever the transcript changes so the game can save it.
+export function createConversation({ uiRoot, getProfile = () => ({}), onHistory = () => {} }) {
   // ---------- DOM ----------
   const root = el('div', 'vc-root');
   root.hidden = true;
@@ -154,6 +158,7 @@ export function createConversation({ uiRoot }) {
   function pushHistory(role, content) {
     history.push({ role, content });
     if (history.length > MAX_HISTORY * 2) history.splice(0, history.length - MAX_HISTORY);
+    onHistory(history);
   }
 
   // ---------- agent connection ----------
@@ -163,6 +168,7 @@ export function createConversation({ uiRoot }) {
     dropAgentAudio = false;
     conn = connectAgent({
       history: history.slice(-MAX_HISTORY),
+      profile: getProfile(),
       onEvent,
       onAudio,
       onClose: ({ code, reason, everConnected }) => {
@@ -200,6 +206,7 @@ export function createConversation({ uiRoot }) {
           const last = history[history.length - 1];
           if (lastRole === 'user' && last?.role === 'user') {
             last.content += ` ${content}`; // utterance split at a pause into several messages
+            onHistory(history);
           } else {
             pushHistory('user', content);
           }
@@ -217,6 +224,7 @@ export function createConversation({ uiRoot }) {
           const last = history[history.length - 1];
           if (lastRole === 'assistant' && last?.role === 'assistant') {
             last.content += ` ${content}`; // reply split into several messages
+            onHistory(history);
             setBubble(marco, last.content);
           } else {
             pushHistory('assistant', content);
@@ -368,6 +376,7 @@ export function createConversation({ uiRoot }) {
       ctx ||= new AudioContext();
       ctx.resume().catch(() => {});
       player ||= createPlayer(ctx, OUTPUT_RATE);
+      applyOutputDevice(ctx); // route Marco's voice to the speaker chosen in Settings (if supported)
     } catch (err) {
       showError(`Audio is not available in this browser: ${err.message}`);
     }
@@ -427,5 +436,13 @@ export function createConversation({ uiRoot }) {
     isOpen: () => isOpenFlag,
     isSpeaking: () => !!player?.isPlaying(),
     setAnchor,
+    getHistory: () => history,
+    setHistory(list) {
+      history.length = 0;
+      for (const m of Array.isArray(list) ? list : [])
+        if (m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') history.push({ role: m.role, content: m.content });
+      setBubble(you, '');
+      setBubble(marco, '');
+    },
   };
 }

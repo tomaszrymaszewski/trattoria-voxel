@@ -22,6 +22,18 @@ export const SYSTEM_PROMPT =
 const GREETING_FIRST = 'Buongiorno! Benvenuto nella mia trattoria. Io sono Marco. E tu, come ti chiami?';
 const GREETING_AGAIN = 'Ciao di nuovo! Dimmi pure.';
 
+// The browser sends the player's name/country (kept in memory only). Keep it short and harmless.
+const clean = (s) => String(s || '').replace(/[\u0000-\u001f<>{}"\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+function sanitizeProfile(p) {
+  return { name: clean(p?.name), country: clean(p?.country) };
+}
+function promptFor({ name, country }) {
+  let extra = '';
+  if (name) extra += ` The player's name is ${name}; use it when you address them and do not ask for it again.`;
+  if (country) extra += ` The player comes from ${country}; you may ask about it in simple Italian.`;
+  return SYSTEM_PROMPT + extra;
+}
+
 function sanitizeHistory(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -30,8 +42,9 @@ function sanitizeHistory(raw) {
     .map((m) => ({ type: 'History', role: m.role, content: m.content.slice(0, 1000) }));
 }
 
-export function buildSettings(history = []) {
+export function buildSettings(history = [], profileIn = {}) {
   const messages = sanitizeHistory(history);
+  const profile = sanitizeProfile(profileIn);
   const think = {
     // Groq-hosted gpt-oss-20b (Apache-2.0 open weights), managed by Deepgram: no extra key needed.
     provider: {
@@ -39,7 +52,7 @@ export function buildSettings(history = []) {
       model: process.env.DEEPGRAM_THINK_MODEL || 'openai/gpt-oss-20b',
       temperature: 0.6,
     },
-    prompt: SYSTEM_PROMPT,
+    prompt: promptFor(profile),
   };
   const settings = {
     type: 'Settings',
@@ -52,7 +65,7 @@ export function buildSettings(history = []) {
       listen: { provider: { type: 'deepgram', model: process.env.DEEPGRAM_STT_MODEL || 'nova-3', language: 'it' } },
       think,
       speak: { provider: { type: 'deepgram', model: process.env.DEEPGRAM_TTS_VOICE || 'aura-2-dionisio-it' } },
-      greeting: messages.length ? GREETING_AGAIN : GREETING_FIRST,
+      greeting: messages.length ? GREETING_AGAIN : profile.name ? `Buongiorno, ${profile.name}! Benvenuto nella mia trattoria. Io sono Marco. Come stai?` : GREETING_FIRST,
     },
   };
   if (messages.length) settings.agent.context = { messages };
@@ -85,7 +98,7 @@ function handleSession(client) {
   let turn = null; // per-turn timing { release, user, reply, userText, replyText }
   let firstAudioLogged = false;
 
-  function connectUpstream(history) {
+  function connectUpstream(history, profile) {
     upstream = new WebSocket(AGENT_URL, { headers: { Authorization: `Token ${key}` } });
 
     upstream.on('unexpected-response', (_req, res) => {
@@ -123,7 +136,7 @@ function handleSession(client) {
       try { msg = JSON.parse(text); } catch { /* forward as-is */ }
       switch (msg?.type) {
         case 'Welcome':
-          sendJson(upstream, buildSettings(history));
+          sendJson(upstream, buildSettings(history, profile));
           ready = true;
           break;
         case 'SettingsApplied':
@@ -173,7 +186,7 @@ function handleSession(client) {
     try { msg = JSON.parse(data.toString()); } catch { return; }
     if (msg.type === 'Start' && !upstream) {
       clearTimeout(startTimer);
-      connectUpstream(msg.history);
+      connectUpstream(msg.history, msg.profile);
     } else if (msg.type === 'PttEnd') {
       turn = { release: Date.now() }; // timing only, not forwarded
     } else if (msg.type === 'KeepAlive' && ready && upstream?.readyState === WebSocket.OPEN) {

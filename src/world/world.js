@@ -7,6 +7,8 @@ import { layoutGround, buildGround, placeProps } from './surroundings.js';
 
 export function buildWorld(scene, seed) {
   const rng = makeRng(seed);
+  const root = new THREE.Group();
+  scene.add(root);
   const grid = createGrid();
   const sets = { stat: new VoxelSet(), fade: new VoxelSet(), glow: new VoxelSet(), glowFade: new VoxelSet() };
 
@@ -23,7 +25,7 @@ export function buildWorld(scene, seed) {
   const fadeMesh = sets.fade.build(fadeMat);
   const glowMesh = sets.glow.build(glowMat, { cast: false, receive: false });
   const glowFadeMesh = sets.glowFade.build(glowFadeMat, { cast: false, receive: false });
-  scene.add(statMesh, fadeMesh, glowMesh, glowFadeMesh);
+  root.add(statMesh, fadeMesh, glowMesh, glowFadeMesh);
 
   // ground plane under / beyond the voxel grid, hidden by fog at the horizon
   const plane = new THREE.Mesh(
@@ -33,7 +35,7 @@ export function buildWorld(scene, seed) {
   plane.rotation.x = -Math.PI / 2;
   plane.position.y = -0.02;
   plane.receiveShadow = true;
-  scene.add(plane);
+  root.add(plane);
 
   // "Trattoria" sign
   const signMat = new THREE.MeshStandardMaterial({
@@ -42,12 +44,22 @@ export function buildWorld(scene, seed) {
   });
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(info.sign.w, info.sign.h), signMat);
   sign.position.set(info.sign.x, info.sign.y, info.sign.z);
-  scene.add(sign);
+  root.add(sign);
 
   const counts = { stat: sets.stat.count, fade: sets.fade.count, glow: sets.glow.count + sets.glowFade.count };
   console.log(`[world] seed=${seed} voxels`, counts);
 
+  const dispose = () => {
+    scene.remove(root);
+    root.traverse((o) => {
+      if (o.isInstancedMesh) o.dispose();
+      else if (o.geometry) o.geometry.dispose(); // the shared voxel BOX lives only on InstancedMeshes
+      if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); });
+    });
+  };
+
   return {
+    dispose,
     grid,
     info,
     fadeGroup: {

@@ -1,0 +1,76 @@
+// Voxel player: WASD movement (screen-aligned to the grid), collision, limb-swing walk cycle.
+import * as THREE from 'three';
+import { part, pivot, dampAngle, bake } from './characters.js';
+import { moveWithCollision } from './collision.js';
+
+const SPEED = 3.2; // m/s
+
+export function createPlayer(scene, start) {
+  const root = new THREE.Group();
+  root.position.copy(start);
+  root.rotation.y = Math.PI; // face the trattoria (-z)
+  scene.add(root);
+  const body = pivot(root, 0, 0, 0);
+
+  const skin = '#e8b48e', shirt = '#3f7f8c', trousers = '#5a4632', shoes = '#2e2420', hair = '#4a2e1c';
+  const legL = pivot(body, -0.11, 0.62, 0), legR = pivot(body, 0.11, 0.62, 0);
+  for (const leg of [legL, legR]) {
+    part(leg, 0.18, 0.56, 0.2, trousers, 0, -0.28, 0);
+    part(leg, 0.2, 0.1, 0.27, shoes, 0, -0.57, 0.03);
+  }
+  part(body, 0.44, 0.56, 0.26, shirt, 0, 0.92, 0);
+  part(body, 0.45, 0.08, 0.27, '#3a2a1e', 0, 0.66, 0);
+  part(body, 0.2, 0.2, 0.04, '#e8dcc0', 0, 1.08, 0.13); // collar / undershirt
+  const armL = pivot(body, -0.3, 1.17, 0), armR = pivot(body, 0.3, 1.17, 0);
+  for (const arm of [armL, armR]) {
+    part(arm, 0.15, 0.28, 0.17, shirt, 0, -0.12, 0);
+    part(arm, 0.13, 0.26, 0.15, skin, 0, -0.38, 0);
+  }
+  const head = pivot(body, 0, 1.2, 0);
+  part(head, 0.38, 0.38, 0.38, skin, 0, 0.19, 0);
+  part(head, 0.41, 0.12, 0.41, hair, 0, 0.38, -0.005);
+  part(head, 0.41, 0.24, 0.1, hair, 0, 0.26, -0.16);
+  part(head, 0.06, 0.07, 0.02, '#1e1814', -0.085, 0.21, 0.19);
+  part(head, 0.06, 0.07, 0.02, '#1e1814', 0.085, 0.21, 0.19);
+  // satchel strap + bag
+  part(body, 0.46, 0.06, 0.28, '#7a4e2e', 0, 1.0, 0).rotation.z = 0.7;
+  part(body, 0.1, 0.22, 0.22, '#7a4e2e', 0.27, 0.72, 0.02);
+  bake(root);
+
+  const vel = new THREE.Vector3();
+  const want = new THREE.Vector3();
+  let phase = 0, swing = 0, groundY = start.y;
+
+  function update(dt, keys, frozen, grid) {
+    want.set(0, 0, 0);
+    if (!frozen) {
+      if (keys.has('KeyW') || keys.has('ArrowUp')) want.z -= 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) want.z += 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) want.x -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) want.x += 1;
+      if (want.lengthSq() > 0) want.normalize().multiplyScalar(SPEED);
+    }
+    vel.lerp(want, 1 - Math.exp(-12 * dt));
+    if (vel.lengthSq() < 1e-5) vel.set(0, 0, 0);
+    const gy = moveWithCollision(grid, root.position, vel.x * dt, vel.z * dt);
+    groundY += (gy - groundY) * (1 - Math.exp(-14 * dt));
+    root.position.y = groundY;
+
+    const speed = vel.length();
+    if (speed > 0.15) root.rotation.y = dampAngle(root.rotation.y, Math.atan2(vel.x, vel.z), 14, dt);
+    const moving = Math.min(1, speed / SPEED);
+    swing += (moving - swing) * (1 - Math.exp(-10 * dt));
+    phase += dt * (4 + 7 * moving);
+    const s = Math.sin(phase) * 0.7 * swing;
+    legL.rotation.x = s;
+    legR.rotation.x = -s;
+    armL.rotation.x = -s * 0.9;
+    armR.rotation.x = s * 0.9;
+    body.position.y = Math.abs(Math.cos(phase)) * 0.05 * swing;
+    head.rotation.z = Math.sin(phase * 0.5) * 0.03 * swing;
+  }
+
+  return { group: root, update, faceTowards(p, dt) {
+    root.rotation.y = dampAngle(root.rotation.y, Math.atan2(p.x - root.position.x, p.z - root.position.z), 8, dt);
+  } };
+}

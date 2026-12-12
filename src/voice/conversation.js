@@ -7,18 +7,35 @@
 //   isSpeaking(): boolean   // true while Marco's reply audio is playing (for a talking animation)
 //   setAnchor(x, y, visible): void // called every frame with Marco's head position in CSS pixels; subtitles render there
 // }
+//
+// Talks to the Deepgram Voice Agent through our server's /api/agent WebSocket proxy.
+// Push-to-talk: real mic audio is streamed only while Space is held; otherwise silence is
+// streamed so the agent's end-of-speech detection fires right after release.
 import './voice.css';
-import { createRecorder, micErrorMessage } from './recorder.js';
-import { postTurn } from './api.js';
-import * as tts from './tts.js';
+import { createMic, micErrorMessage } from './mic.js';
+import { createPlayer } from './player.js';
+import { connectAgent } from './agent.js';
+
+// Must match server/agent.js (INPUT_SAMPLE_RATE / OUTPUT_SAMPLE_RATE).
+const INPUT_RATE = 16000;
+const OUTPUT_RATE = 24000;
+const CHUNK_SAMPLES = 640; // 40 ms at 16 kHz
 
 const MIN_HOLD_MS = 300;
+const NO_TRANSCRIPT_MS = 6000; // release -> no user transcript => "Non ho capito…"
+const NO_REPLY_MS = 15000; // user transcript -> no audio => error
+const KEEPALIVE_MS = 5000; // only when no audio is flowing (e.g. mic unavailable)
+const MAX_HISTORY = 24;
+
 const HINT = 'Hold SPACE to speak · Esc to leave';
+const OFFLINE_HINT = 'Press SPACE to reconnect · Esc to leave';
 const STATUS = {
+  connecting: 'Connecting to Marco…',
   ready: 'Your turn',
   listening: 'Listening…',
   thinking: 'Marco is thinking…',
   speaking: 'Marco is speaking',
+  offline: 'Disconnected',
 };
 
 const DOTS = '<span class="vc-dots"><i></i><i></i><i></i></span>';
@@ -65,20 +82,31 @@ export function createConversation({ uiRoot }) {
   // ---------- state ----------
   let isOpenFlag = false;
   let state = 'ready';
-  const history = []; // [{role:'user'|'assistant', content}] — in memory only, sent each turn
-  const recorder = createRecorder();
+  const history = []; // [{role, content}] in browser memory; replayed as agent context on reconnect
+  let ctx = null; // AudioContext (created on first open, inside the E key gesture)
+  let player = null;
+  let conn = null;
   let pressing = false;
   let pressStart = 0;
-  let startPromise = null;
-  let turnId = 0;
-  let abort = null;
+  let live = false; // streaming real mic audio (held >= MIN_HOLD_MS)
+  let preBuffer = [];
+  let bargedIn = false;
+  let dropAgentAudio = false; // after barge-in: ignore the interrupted reply's remaining audio
+  let lastRole = null;
+  let lastSend = 0;
+  let tickTimer = 0;
+  let waitTimer = 0;
   let errorTimer = 0;
   let hintTimer = 0;
+  const silence = new Int16Array(CHUNK_SAMPLES);
+
+  const mic = createMic({ targetRate: INPUT_RATE, chunkSamples: CHUNK_SAMPLES, onChunk });
 
   function setState(s) {
     state = s;
     panel.dataset.state = s;
     statusEl.textContent = STATUS[s] || '';
+    hintEl.textContent = s === 'offline' ? OFFLINE_HINT : HINT;
     marco.classList.toggle('vc-speaking', s === 'speaking');
   }
 
@@ -87,6 +115,14 @@ export function createConversation({ uiRoot }) {
     if (pending) p.innerHTML = DOTS;
     else p.textContent = content || '';
     b.hidden = !pending && !content;
+  }
+
+  function restoreLastExchange() {
+    let a = -1;
+    for (let i = history.length - 1; i >= 0; i--) if (history[i].role === 'assistant') { a = i; break; }
+    const u = a > 0 && history[a - 1].role === 'user' ? history[a - 1].content : '';
+    setBubble(you, u);
+    setBubble(marco, a >= 0 ? history[a].content : '');
   }
 
   function showError(msg) {
@@ -105,84 +141,184 @@ export function createConversation({ uiRoot }) {
     hintEl.classList.add('vc-flash');
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => {
-      hintEl.textContent = HINT;
+      hintEl.textContent = state === 'offline' ? OFFLINE_HINT : HINT;
       hintEl.classList.remove('vc-flash');
     }, 1800);
   }
 
-  // ---------- turns ----------
-  async function sendTurn(audio) {
-    const id = ++turnId;
-    abort?.abort();
-    abort = new AbortController();
-    setState('thinking');
-    if (audio) setBubble(you, '', { pending: true });
-    else setBubble(you, '');
-    setBubble(marco, '', { pending: !audio });
+  function wait(ms, fn) {
+    clearTimeout(waitTimer);
+    waitTimer = ms ? setTimeout(fn, ms) : 0;
+  }
 
-    try {
-      const data = await postTurn({ audio, history, signal: abort.signal });
-      if (id !== turnId || !isOpenFlag) return;
-      if (data.transcript) history.push({ role: 'user', content: data.transcript });
-      history.push({ role: 'assistant', content: data.reply });
-      setBubble(you, data.transcript);
-      setBubble(marco, data.reply);
-      setState('speaking');
-      await tts.speak({ text: data.reply, audio: data.ttsFallback ? null : data.audio, audioMime: data.audioMime });
-      if (id === turnId && isOpenFlag) setState('ready');
-    } catch (err) {
-      if (err.name === 'AbortError' || id !== turnId || !isOpenFlag) return;
-      console.warn('[voice] turn failed:', err);
-      restoreLastExchange();
-      showError(err.message || 'Something went wrong. Try again.');
-      setState('ready');
+  function pushHistory(role, content) {
+    history.push({ role, content });
+    if (history.length > MAX_HISTORY * 2) history.splice(0, history.length - MAX_HISTORY);
+  }
+
+  // ---------- agent connection ----------
+  function connect() {
+    setState('connecting');
+    lastRole = null;
+    dropAgentAudio = false;
+    conn = connectAgent({
+      history: history.slice(-MAX_HISTORY),
+      onEvent,
+      onAudio,
+      onClose: ({ code, reason, everConnected }) => {
+        conn = null;
+        wait(0);
+        if (!isOpenFlag) return;
+        player?.stop();
+        if (!errorEl.classList.contains('vc-show')) {
+          showError(
+            everConnected
+              ? `Connection to Marco was closed${reason ? `: ${reason}` : ''}.`
+              : `Cannot reach the voice server (code ${code}). Is \`npm run dev\` running?`
+          );
+        }
+        pressing = live = false;
+        setState('offline');
+      },
+    });
+  }
+
+  function onEvent(msg) {
+    if (!isOpenFlag) return;
+    switch (msg.type) {
+      case 'SettingsApplied':
+        setState('thinking'); // Marco's greeting is on its way
+        wait(NO_REPLY_MS, () => state === 'thinking' && setState('ready'));
+        break;
+      case 'UserStartedSpeaking':
+        player?.stop(); // agent detected speech and interrupts itself, so we stop too
+        break;
+      case 'ConversationText': {
+        const content = (msg.content || '').trim();
+        if (!content) break;
+        if (msg.role === 'user') {
+          setBubble(you, content);
+          setBubble(marco, '', { pending: true });
+          pushHistory('user', content);
+          dropAgentAudio = false;
+          if (!pressing) setState('thinking');
+          wait(NO_REPLY_MS, () => {
+            if (state !== 'thinking') return;
+            showError('Marco did not answer. Try again.');
+            restoreLastExchange();
+            setState('ready');
+          });
+        } else if (msg.role === 'assistant') {
+          const last = history[history.length - 1];
+          if (lastRole === 'assistant' && last?.role === 'assistant') {
+            last.content += ` ${content}`; // reply split into several messages
+            setBubble(marco, last.content);
+          } else {
+            pushHistory('assistant', content);
+            setBubble(marco, content);
+          }
+        }
+        lastRole = msg.role;
+        break;
+      }
+      case 'AgentThinking':
+        if (!pressing && state !== 'speaking') setState('thinking');
+        break;
+      case 'Error':
+        showError(msg.description || `Voice agent error${msg.code ? ` (${msg.code})` : ''}.`);
+        if (state === 'thinking') { restoreLastExchange(); setState('ready'); }
+        break;
+      case 'Warning':
+        console.warn('[voice] agent warning', msg);
+        showError(`Warning: ${msg.description || msg.code}`);
+        break;
+      case 'Closed':
+        if (msg.description) showError(`Voice agent closed: ${msg.description}`);
+        break;
     }
   }
 
-  function restoreLastExchange() {
-    const lastA = [...history].reverse().find((m) => m.role === 'assistant');
-    const idx = lastA ? history.lastIndexOf(lastA) : -1;
-    const prevU = idx > 0 && history[idx - 1].role === 'user' ? history[idx - 1] : null;
-    setBubble(you, prevU?.content || '');
-    setBubble(marco, lastA?.content || '');
+  function onAudio(buf) {
+    if (!isOpenFlag || pressing || dropAgentAudio || !player) return;
+    wait(0);
+    player.enqueue(buf);
+    if (state !== 'speaking') setState('speaking');
+  }
+
+  // ---------- mic -> agent ----------
+  function onChunk(chunk) {
+    if (!conn?.isReady()) return;
+    if (pressing) {
+      if (live) {
+        conn.sendAudio(chunk);
+      } else {
+        // Hold the first MIN_HOLD_MS back so a quick tap never reaches the agent.
+        preBuffer.push(chunk);
+        if (performance.now() - pressStart >= MIN_HOLD_MS) {
+          live = true;
+          for (const c of preBuffer) conn.sendAudio(c);
+          preBuffer = [];
+        }
+      }
+    } else {
+      conn.sendAudio(silence);
+    }
+    lastSend = performance.now();
   }
 
   // ---------- push-to-talk ----------
   function startPress() {
-    if (state === 'thinking' || pressing) return;
-    if (state === 'speaking') { turnId++; tts.stop(); } // barge-in: interrupt Marco
-    clearError();
-    pressing = true;
-    pressStart = performance.now();
-    setState('listening');
-    startPromise = recorder.start().then(
-      () => true,
-      (err) => {
-        pressing = false;
-        if (isOpenFlag && err.name !== 'AbortError') {
-          showError(micErrorMessage(err));
-          setState('ready');
-        }
-        return false;
-      }
-    );
-  }
-
-  async function endPress({ discard = false } = {}) {
-    if (!pressing) return;
-    pressing = false;
-    const held = performance.now() - pressStart;
-    const started = await startPromise;
-    if (!started) return;
-    const blob = await recorder.stop();
-    if (!isOpenFlag || state !== 'listening') return;
-    if (discard) return setState('ready');
-    if (held < MIN_HOLD_MS || !blob || blob.size === 0) {
-      setState('ready');
-      flashHint('Keep holding SPACE while you speak');
+    if (pressing) return;
+    if (!conn) { clearError(); connect(); return; } // offline -> reconnect
+    if (!conn.isReady()) return; // still connecting
+    if (!mic.isActive()) {
+      startMic();
+      showError('Microphone is not ready yet. Allow mic access, then hold SPACE again.');
       return;
     }
-    sendTurn(blob);
+    clearError();
+    bargedIn = !!player?.isPlaying();
+    if (bargedIn) {
+      player.stop();
+      dropAgentAudio = true;
+    }
+    pressing = true;
+    pressStart = performance.now();
+    live = false;
+    preBuffer = [];
+    wait(0);
+    setState('listening');
+  }
+
+  function endPress() {
+    if (!pressing) return;
+    pressing = false;
+    const wasLive = live;
+    live = false;
+    preBuffer = [];
+    if (!wasLive) {
+      flashHint('Keep holding SPACE while you speak');
+      if (!bargedIn) dropAgentAudio = false;
+      setState('ready');
+      return;
+    }
+    conn?.sendJson({ type: 'PttEnd' }); // server-side timing log only
+    setBubble(you, '', { pending: true });
+    setBubble(marco, '');
+    setState('thinking');
+    wait(NO_TRANSCRIPT_MS, () => {
+      if (state !== 'thinking') return;
+      showError('Non ho capito… Riprova!');
+      restoreLastExchange();
+      setState('ready');
+    });
+  }
+
+  function startMic() {
+    if (!ctx) return;
+    mic.start(ctx).catch((err) => {
+      if (isOpenFlag && err.name !== 'AbortError') showError(micErrorMessage(err));
+    });
   }
 
   // ---------- keys (only while open) ----------
@@ -201,8 +337,16 @@ export function createConversation({ uiRoot }) {
     e.preventDefault();
     endPress();
   }
-  function onBlur() {
-    if (pressing) endPress({ discard: true });
+  const onBlur = () => endPress();
+
+  // Speaking -> ready when playback drains; KeepAlive if no audio is flowing.
+  function tick() {
+    if (!isOpenFlag) return;
+    if (state === 'speaking' && !player?.isPlaying()) setState('ready');
+    if (conn?.isReady() && performance.now() - lastSend > KEEPALIVE_MS) {
+      conn.sendJson({ type: 'KeepAlive' });
+      lastSend = performance.now();
+    }
   }
 
   // ---------- public API ----------
@@ -211,27 +355,36 @@ export function createConversation({ uiRoot }) {
     isOpenFlag = true;
     root.hidden = false;
     clearError();
-    setState('ready');
     restoreLastExchange();
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
-    // Ask for mic permission up front (the E press is a user gesture), so the
-    // prompt doesn't appear mid push-to-talk.
-    recorder.warmUp().catch((err) => isOpenFlag && err.name !== 'AbortError' && showError(micErrorMessage(err)));
-    if (history.length === 0) sendTurn(null); // Marco greets first
+    try {
+      ctx ||= new AudioContext();
+      ctx.resume().catch(() => {});
+      player ||= createPlayer(ctx, OUTPUT_RATE);
+    } catch (err) {
+      showError(`Audio is not available in this browser: ${err.message}`);
+    }
+    startMic(); // asks for permission now (E press is a user gesture), not mid push-to-talk
+    lastSend = performance.now();
+    tickTimer = setInterval(tick, 100);
+    connect(); // Marco greets first (agent greeting)
   }
 
   function close() {
     if (!isOpenFlag) return;
     isOpenFlag = false;
-    turnId++;
-    abort?.abort();
-    abort = null;
-    pressing = false;
-    tts.stop();
-    recorder.release();
+    conn?.close();
+    conn = null;
+    pressing = live = false;
+    preBuffer = [];
+    player?.stop();
+    mic.stop();
+    clearInterval(tickTimer);
+    wait(0);
     clearError();
+    ctx?.suspend().catch(() => {});
     root.hidden = true;
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
@@ -267,7 +420,7 @@ export function createConversation({ uiRoot }) {
     open,
     close,
     isOpen: () => isOpenFlag,
-    isSpeaking: () => tts.isSpeaking(),
+    isSpeaking: () => !!player?.isPlaying(),
     setAnchor,
   };
 }

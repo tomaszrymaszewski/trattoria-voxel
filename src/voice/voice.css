@@ -154,8 +154,14 @@
   to { transform: scale(1.8); opacity: 0; }
 }
 
-[data-state='thinking'] .vc-indicator { background: #8a6a3c; }
-[data-state='thinking'] .vc-indicator > .vc-dots { display: inline-flex; }
+[data-state='thinking'] .vc-indicator,
+[data-state='connecting'] .vc-indicator { background: #8a6a3c; }
+[data-state='thinking'] .vc-indicator > .vc-dots,
+[data-state='connecting'] .vc-indicator > .vc-dots { display: inline-flex; }
+[data-state='connecting'] .vc-indicator { opacity: 0.75; }
+
+[data-state='offline'] .vc-indicator { background: #6d6258; }
+[data-state='offline'] .vc-mic { display: block; opacity: 0.6; }
 
 [data-state='speaking'] .vc-indicator { background: var(--vc-terracotta); }
 [data-state='speaking'] .vc-wave { display: flex; }

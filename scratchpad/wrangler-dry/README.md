@@ -1,1 +1,0 @@
-This folder contains the built output assets for the worker "trattoria-voxel" generated at 2026-12-13T21:11:42.941Z.

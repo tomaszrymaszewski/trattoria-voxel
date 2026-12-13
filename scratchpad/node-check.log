@@ -1,6 +1,0 @@
-server listening on http://localhost:3099 (agent proxy: ws://localhost:3099/api/agent)
-[agent #1] connected to Deepgram (848ms)
-[agent #1] settings applied (1031ms)
-[agent #1] greeting audio after 1092ms
-[agent #1] assistant: "Buongiorno! Benvenuto nella mia trattoria. Io sono Marco. E tu, come ti chiami?"
-[agent #1] Deepgram closed (1006) after 12.0s

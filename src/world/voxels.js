@@ -6,8 +6,8 @@
 import * as THREE from 'three';
 
 export const S = 0.5; // metres per voxel
-export const GW = 88; // grid width (x, cells)
-export const GD = 80; // grid depth (z, cells)
+export const GW = 256; // grid width (x, cells) -> 128 m
+export const GD = 256; // grid depth (z, cells) -> 128 m
 export const BW = 22; // trattoria footprint (cells)
 export const BD = 16;
 export const BX0 = GW / 2 - BW / 2; // building min cell x
@@ -52,6 +52,21 @@ export class VoxelSet {
   get count() {
     return this.items.length / 10;
   }
+  // Split into square tiles (in cells) so off-screen tiles are frustum-culled, for the camera and the
+  // shadow pass alike. Returns a Group of InstancedMeshes.
+  buildTiled(material, opts = {}, tile = 48) {
+    const buckets = new Map();
+    const it = this.items;
+    for (let o = 0; o < it.length; o += 10) {
+      const key = `${Math.floor((it[o] + it[o + 3] / 2) / tile)},${Math.floor((it[o + 2] + it[o + 5] / 2) / tile)}`;
+      let b = buckets.get(key);
+      if (!b) buckets.set(key, (b = new VoxelSet()));
+      for (let q = 0; q < 10; q++) b.items.push(it[o + q]);
+    }
+    const group = new THREE.Group();
+    for (const b of buckets.values()) group.add(b.build(material, opts));
+    return group;
+  }
   build(material, { cast = true, receive = true } = {}) {
     const n = Math.max(1, this.count);
     const mesh = new THREE.InstancedMesh(BOX, material, n);
@@ -59,7 +74,8 @@ export class VoxelSet {
     const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
     const it = this.items;
     for (let n2 = 0, o = 0; o < it.length; n2++, o += 10) {
-      const [i, k, j, sx, sy, sz, r, g, b, ry] = it.slice(o, o + 10);
+      const i = it[o], k = it[o + 1], j = it[o + 2], sx = it[o + 3], sy = it[o + 4], sz = it[o + 5];
+      const r = it[o + 6], g = it[o + 7], b = it[o + 8], ry = it[o + 9];
       p.set(toX(i + sx / 2), toY(k + sy / 2), toZ(j + sz / 2));
       s.set(sx * S, sy * S, sz * S);
       q.setFromEuler(e.set(0, ry, 0));
@@ -77,7 +93,9 @@ export class VoxelSet {
 }
 
 // Ground/collision grid shared by generation, collision and gameplay.
-export const T_GRASS = 0, T_COBBLE = 1, T_PATH = 2, T_BUILDING = 3;
+export const T_GRASS = 0, T_COBBLE = 1, T_PATH = 2, T_BUILDING = 3, T_SAND = 4, T_WATER = 5, T_FIELD = 6, T_PIER = 7;
+// Zones (grid.zone): where a cell lies in the town plan.
+export const Z_RURAL = 0, Z_TOWN = 1, Z_SQUARE = 2, Z_BEACH = 3, Z_SEA = 4;
 
 export function createGrid() {
   return {
@@ -85,6 +103,8 @@ export function createGrid() {
     blocked: new Uint8Array(GW * GD),
     type: new Uint8Array(GW * GD),
     flatDist: new Uint8Array(GW * GD), // distance (cells) to path / cobble / building
+    zone: new Uint8Array(GW * GD),
+    aux: new Uint8Array(GW * GD), // per-type detail, e.g. crop kind of a field cell
   };
 }
 export const gidx = (i, j) => j * GW + i;

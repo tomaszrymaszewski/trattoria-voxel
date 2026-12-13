@@ -122,7 +122,7 @@ export function buildGround(grid, rng, set, noise) {
     }
 }
 
-function cobble(rng) {
+export function cobble(rng) {
   return shade(rng.pick(['#8f8a82', '#a39d92', '#8a7866', '#9a9387', '#76716a', '#a8957c']), rng, 0.07, 0.03);
 }
 
@@ -221,7 +221,7 @@ export function placeProps(grid, rng, set, info) {
 }
 
 // ---- prop builders (voxel units) -----------------------------------------------------
-function oak(set, rng, i, j, h) {
+export function oak(set, rng, i, j, h) {
   const trunkH = rng.int(3, 5);
   for (let k = 0; k < trunkH + 1; k++) set.vox(i, h + k, j, shade('#6b4a30', rng, 0.06));
   const rx = rng.range(2.2, 3.1), ry = rx * rng.range(0.7, 0.9);
@@ -238,7 +238,7 @@ function oak(set, rng, i, j, h) {
       }
 }
 
-function cypress(set, rng, i, j, h) {
+export function cypress(set, rng, i, j, h) {
   const H = rng.int(6, 9);
   set.vox(i, h, j, shade('#5a3e2a', rng, 0.05));
   const base = rng.pick(['#2f5a2e', '#2a5230', '#35612f']);
@@ -254,7 +254,7 @@ function cypress(set, rng, i, j, h) {
   }
 }
 
-function olive(set, rng, i, j, h) {
+export function olive(set, rng, i, j, h) {
   const trunkH = rng.int(2, 3);
   let ox = 0;
   for (let k = 0; k < trunkH + 1; k++) {
@@ -273,7 +273,7 @@ function olive(set, rng, i, j, h) {
       }
 }
 
-function bush(set, rng, i, j, h) {
+export function bush(set, rng, i, j, h) {
   const n = rng.int(2, 5);
   const base = rng.pick(['#4c8a36', '#5a9440', '#3f7a33']);
   const flowers = rng.chance(0.35) ? rng.pick(['#e8508a', '#f4f1e8', '#d8342b', '#f2c230']) : null;
@@ -286,7 +286,7 @@ function bush(set, rng, i, j, h) {
   }
 }
 
-function barrel(set, rng, i, j, wood) {
+export function barrel(set, rng, i, j, wood) {
   const w = shade(rng.pick(['#8a5a36', '#7a4e2e', '#94633a']), rng, 0.05);
   set.box(i + 0.1, 0, j + 0.1, 0.8, 1.7, 0.8, w);
   set.box(i + 0.03, 0.4, j + 0.03, 0.94, 0.9, 0.94, w.clone().multiplyScalar(0.92));
@@ -294,7 +294,7 @@ function barrel(set, rng, i, j, wood) {
   set.box(i + 0.15, 1.7, j + 0.15, 0.7, 0.04, 0.7, w.clone().multiplyScalar(0.75));
 }
 
-function crate(set, rng, i, j, stacked) {
+export function crate(set, rng, i, j, stacked) {
   const c = shade(rng.pick(['#b88a52', '#a87c4a', '#c39a62']), rng, 0.05);
   const dark = c.clone().multiplyScalar(0.7);
   const one = (k, ox, oz, s) => {

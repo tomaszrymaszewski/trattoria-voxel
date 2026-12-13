@@ -309,7 +309,8 @@ renderer.setAnimationLoop(() => {
   marco.update(dt, t, pp, open, speaking);
   nearMarco = playing && pp.distanceTo(marco.group.position) < 2.5;
 
-  if (mode === 'title') cam.orbit(t, center);
+  if (window.__trattoria?.overview) { /* camera positioned by a test script */ }
+  else if (mode === 'title') cam.orbit(t, center);
   else if (playing) cam.update(dt, pp, inside);
   focus.copy(mode === 'title' ? center : pp);
   updateShadowCamera(focus);
@@ -334,5 +335,6 @@ window.__trattoria = {
   get world() { return world; },
   get marco() { return marco; },
   get mode() { return mode; },
-  player, conv, state, scene, renderer, menus,
+  player, conv, state, scene, renderer, menus, cam, fx,
+  overview: false, // debug: freeze the camera (for top-down screenshots)
 };

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "concurrently -k -n server,vite -c yellow,cyan \"node --watch server/index.js\" \"vite\"",
     "build": "vite build",
-    "server": "node server/index.js"
+    "server": "node server/index.js",
+    "deploy": "vite build && wrangler deploy",
+    "dev_worker": "wrangler dev"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
@@ -16,6 +18,7 @@
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
-    "vite": "^6.0.7"
+    "vite": "^6.0.7",
+    "wrangler": "^4.173.1"
   }
 }

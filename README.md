@@ -136,6 +136,21 @@ This starts the API server on port 3001 and Vite on 5173. Vite proxies `/api`, i
 `/api/agent` WebSocket, to the server. Open <http://localhost:5173>; add `?seed=123` for a specific world.
 An explicit `?seed=` starts that world; without it, Continue resumes your saved world.
 
+## Deploy to Cloudflare
+
+The same game also runs as a Cloudflare Worker (`worker/index.js`): the built game is served as static
+assets and `/api/agent` is proxied to Deepgram from the Worker. The prompts are shared with the Node
+server (`server/prompt.js`).
+
+```bash
+npx wrangler login                       # once
+npx wrangler secret put DEEPGRAM_API_KEY # paste the key; it is stored as a Worker secret, not in the repo
+npm run deploy                           # vite build + wrangler deploy
+```
+
+To try the Worker locally first, put the key in `.dev.vars` (`DEEPGRAM_API_KEY=...`, git-ignored) and run
+`npm run dev_worker`, then open <http://localhost:8787>.
+
 ## Controls
 
 | Key | Action |

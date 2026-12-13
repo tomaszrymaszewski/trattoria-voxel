@@ -1,0 +1,30 @@
+// In-game HUD: time of day (milestone 3), coins, hunger and tiredness (milestone 4).
+import './hud.css';
+import { clockText, LOW } from '../game/state.js';
+
+const SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><g stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></g></svg>';
+const MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>';
+
+export function createHud(root) {
+  const el = document.createElement('div');
+  el.className = 'hud';
+  el.hidden = true;
+  el.innerHTML = `
+    <div class="hud-clock"><span class="hud-icon"></span><span class="hud-time">08:00</span><span class="hud-day">Day 1</span></div>`;
+  root.appendChild(el);
+  const icon = el.querySelector('.hud-icon');
+  const time = el.querySelector('.hud-time');
+  const day = el.querySelector('.hud-day');
+  let lastNight = null;
+
+  return {
+    el,
+    show(v) { el.hidden = !v; },
+    update(state, night) {
+      time.textContent = clockText(state);
+      day.textContent = `Day ${state.day}`;
+      if (night !== lastNight) { icon.innerHTML = night ? MOON : SUN; icon.classList.toggle('night', night); lastNight = night; }
+    },
+  };
+}
+export { LOW };

@@ -11,7 +11,9 @@ import { S, cellX, cellZ, gidx, GW, GD } from './world/voxels.js';
 import { createMenus } from './ui/menu.js';
 import { getProfile, setProfile } from './game/session.js';
 import { loadSave, writeSave, clearSave } from './game/save.js';
-import { createState, resetState, restoreState, serializeState } from './game/state.js';
+import { createState, resetState, restoreState, serializeState, tickState } from './game/state.js';
+import { createDayNight, createLampPool } from './world/daynight.js';
+import { createHud } from './ui/hud.js';
 
 // ---- renderer / scene ------------------------------------------------------------------
 const app = document.getElementById('app');
@@ -31,7 +33,7 @@ const FOG = new THREE.Color('#e9c9a0');
 scene.background = FOG.clone();
 scene.fog = new THREE.Fog(FOG, 26, 62);
 
-// golden-hour sun
+// sun (and moon at night): direction, colour and intensity are driven by the day/night cycle
 const sunDir = new THREE.Vector3(-0.75, 0.52, 0.45).normalize();
 const sun = new THREE.DirectionalLight('#ffbf7a', 3.6);
 sun.castShadow = true;
@@ -41,7 +43,9 @@ Object.assign(sun.shadow.camera, { left: -SH, right: SH, top: SH, bottom: -SH, n
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.025;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight('#cdd5ef', '#6a5238', 1.3));
+const hemi = new THREE.HemisphereLight('#cdd5ef', '#6a5238', 1.3);
+scene.add(hemi);
+const TITLE_HOUR = 17.4; // the start screen always shows golden hour
 
 // ---- game state / save -------------------------------------------------------------------
 const urlSeedParam = new URLSearchParams(location.search).get('seed'); // explicit ?seed= wins over the save
@@ -55,6 +59,9 @@ let dirty = false;
 let world = null, grid = null, info = null, fadeGroup = null;
 let marco = null;
 let pointLights = [], candleLight = null;
+let dayNight = null;
+const interior = { level: 1 };
+const lampPool = createLampPool(scene, 4);
 const player = createPlayer(scene, new THREE.Vector3());
 const cam = createFollowCamera(window.innerWidth / window.innerHeight);
 const fx = createPostFX(renderer, scene, cam.camera);
@@ -87,6 +94,9 @@ function loadWorld(newSeed) {
   if (info.candle) candleLight.position.copy(info.candle);
   scene.add(candleLight);
 
+  dayNight = createDayNight({ scene, sun, hemi, mats: world.mats, lampLights: lampPool.lights, interior });
+  lampPool.setLamps(info.streetLamps);
+
   spawn.set(info.doorCenter.x, 0, info.doorCenter.z + 2.2);
   center.set(info.doorCenter.x, 0, info.doorCenter.z + 2);
   marco = createMarco(scene, info.marcoPos);
@@ -109,6 +119,7 @@ const prompt = document.createElement('div');
 prompt.className = 'talk-prompt';
 prompt.innerHTML = '<kbd>E</kbd> to talk';
 ui.appendChild(prompt);
+const hud = createHud(ui);
 const seedLabel = document.createElement('div');
 seedLabel.className = 'seed-label';
 ui.appendChild(seedLabel);
@@ -123,6 +134,7 @@ function resumable() {
 
 function showTitle() {
   mode = 'title';
+  hud.show(false);
   conv.close();
   keys.clear();
   const sv = resumable();
@@ -153,6 +165,7 @@ function walkable(x, z) {
 function beginPlay() {
   mode = 'playing';
   menus.hide();
+  hud.show(true);
   cam.snap(player.group.position);
 }
 
@@ -181,6 +194,7 @@ function continueGame(sv) {
 
 function pauseGame() {
   mode = 'paused';
+  hud.show(false);
   keys.clear();
   saveNow();
   menus.showPause();
@@ -189,6 +203,7 @@ function pauseGame() {
 function resumeGame() {
   mode = 'playing';
   menus.hide();
+  hud.show(true);
 }
 
 const menus = createMenus({
@@ -256,12 +271,14 @@ function updateFade(dt, inside) {
   for (const mesh of fadeGroup.shadowCasters) mesh.castShadow = fade > 0.5;
 }
 
-const fwd = sunDir.clone().negate();
-const lRight = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
-const lUp = new THREE.Vector3().crossVectors(lRight, fwd).normalize();
+const fwd = new THREE.Vector3(), lRight = new THREE.Vector3(), lUp = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0);
 const texel = (2 * SH) / sun.shadow.mapSize.x;
 const shadowCenter = new THREE.Vector3();
 function updateShadowCamera(focus) {
+  fwd.copy(sunDir).negate();
+  lRight.crossVectors(fwd, UP).normalize();
+  lUp.crossVectors(lRight, fwd).normalize();
   // keep the shadow frustum centred on the player, snapped to texels to avoid shimmering
   const px = Math.round(focus.dot(lRight) / texel) * texel;
   const py = Math.round(focus.dot(lUp) / texel) * texel;
@@ -299,6 +316,7 @@ renderer.setAnimationLoop(() => {
   const pp = player.group.position;
 
   if (playing) {
+    tickState(state, dt);
     player.update(dt, keys, open, grid);
     if (open) player.faceTowards(marco.group.position, dt);
     saveTimer += dt;
@@ -313,11 +331,16 @@ renderer.setAnimationLoop(() => {
   else if (mode === 'title') cam.orbit(t, center);
   else if (playing) cam.update(dt, pp, inside);
   focus.copy(mode === 'title' ? center : pp);
+  const hour = mode === 'title' ? TITLE_HOUR : state.hour;
+  sunDir.copy(dayNight.update(hour));
   updateShadowCamera(focus);
+  lampPool.update(dt, focus);
+  if (mode !== 'title') hud.update(state, dayNight.isNight());
 
-  // lamp + candle flicker
-  pointLights.forEach((l, n) => (l.intensity = 4.5 + Math.sin(t * 7 + n * 2.1) * 0.12 + Math.sin(t * 13.3 + n) * 0.08));
-  candleLight.intensity = 1.4 + Math.sin(t * 17) * 0.18 + Math.sin(t * 23.7) * 0.12;
+  // lamp + candle flicker (brighter at night)
+  const lv = interior.level;
+  pointLights.forEach((l, n) => (l.intensity = lv * (4.5 + Math.sin(t * 7 + n * 2.1) * 0.12 + Math.sin(t * 13.3 + n) * 0.08)));
+  candleLight.intensity = lv * (1.4 + Math.sin(t * 17) * 0.18 + Math.sin(t * 23.7) * 0.12);
 
   // anchor subtitles + prompt above Marco's head
   const s = projectToScreen(marco.headWorld());
@@ -335,6 +358,7 @@ window.__trattoria = {
   get world() { return world; },
   get marco() { return marco; },
   get mode() { return mode; },
+  get dayNight() { return dayNight; },
   player, conv, state, scene, renderer, menus, cam, fx,
   overview: false, // debug: freeze the camera (for top-down screenshots)
 };

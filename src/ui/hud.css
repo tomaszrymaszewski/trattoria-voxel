@@ -1,0 +1,11 @@
+.hud { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; z-index: 10; }
+.hud[hidden] { display: none; }
+.hud-clock {
+  display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 6px; width: max-content;
+  background: rgba(38, 24, 14, 0.78); color: #fbe9c6; border: 2px solid #b8793a; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.25);
+}
+.hud-icon { width: 20px; height: 20px; display: inline-flex; }
+.hud-icon svg { width: 100%; height: 100%; fill: #f5c25a; stroke: #f5c25a; }
+.hud-icon.night svg { fill: #c9d4f2; stroke: none; }
+.hud-time { font: 700 18px/1 ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: 0.03em; }
+.hud-day { font-size: 12px; color: #d9b98a; }

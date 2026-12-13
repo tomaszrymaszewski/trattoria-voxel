@@ -195,6 +195,18 @@ export function layoutTown(grid, rng) {
   }
   const nHouses = rng.int(16, 24);
   for (let t = 0; t < 4000 && houses.length < nHouses; t++) tryHouse(Z_TOWN, rng.int(8, 12), rng.int(7, 10), false);
+  // the town house closest to the piazza becomes the Hotel Sole
+  {
+    const sqI = (sq.i0 + sq.i1) / 2, sqJ = (sq.j0 + sq.j1) / 2;
+    let best = null, bestD = 1e9;
+    for (const h of houses) {
+      // prefer a door facing the camera (south); side doors are half hidden by the house itself
+      const d = Math.hypot(h.doorCell[0] - sqI, h.doorCell[1] - sqJ) + ({ s: 0, e: 35, w: 35, n: 70 }[h.front]);
+      if (d < bestD && h.w >= 9 && h.d >= 8) { bestD = d; best = h; }
+    }
+    if (!best) for (const h of houses) { const d = Math.hypot(h.doorCell[0] - sqI, h.doorCell[1] - sqJ); if (d < bestD) { bestD = d; best = h; } }
+    if (best) best.hotel = true;
+  }
   const nFarms = rng.int(1, 2);
   for (let t = 0, f = 0; t < 4000 && f < nFarms; t++) if (tryHouse(Z_RURAL, rng.int(12, 15), rng.int(9, 11), true)) f++;
 
@@ -393,8 +405,16 @@ export function placeTown(grid, rng, sets, layout, info) {
   const free = (i, j) => inGrid(i, j) && !grid.blocked[gidx(i, j)];
   const block = (i, j) => { if (inGrid(i, j)) grid.blocked[gidx(i, j)] = 1; };
 
-  // ---- houses ----
-  for (const h of layout.houses) house(stat, winGlow, rng, h);
+  // ---- houses (one is the hotel: sign + reception desk with Sofia outside the door) ----
+  info.npcSpots = {};
+  for (const h of layout.houses) {
+    const extra = house(stat, winGlow, rng, h);
+    if (extra) {
+      info.hotel = extra;
+      info.npcSpots.sofia = extra.npc;
+      for (const [i, j] of extra.blockCells) block(i, j);
+    }
+  }
 
   // ---- piazza: fountain, benches, market stalls, planters ----
   const sq = layout.square;
@@ -407,13 +427,15 @@ export function placeTown(grid, rng, sets, layout, info) {
     bench(stat, rng, bi, bj, rot);
     if (rot) { block(bi, bj); block(bi, bj + 1); block(bi, bj + 2); } else { block(bi, bj); block(bi + 1, bj); block(bi + 2, bj); }
   }
-  // two market stalls on the piazza (hooks for food later)
+  // two market stalls on the piazza: Giuseppe's fruit and Anna's panini (sellers stand behind)
   info.stalls = [];
-  const stallSpots = [[sq.i0 + 3, sq.j1 - 7], [sq.i1 - 8, sq.j1 - 7]];
-  for (const [si, sj] of stallSpots) {
-    stall(stat, rng, si, sj);
+  // on the open north side of the piazza, so houses never hide them from the camera
+  const stallSpots = [[sq.i0 + 3, sq.j0 + 6, 'giuseppe'], [sq.i1 - 8, sq.j0 + 6, 'anna']];
+  for (const [si, sj, who] of stallSpots) {
+    stall(stat, rng, si, sj, who === 'anna' ? 'bread' : 'fruit');
     for (let j = sj; j < sj + 3; j++) for (let i = si; i < si + 5; i++) block(i, j);
     info.stalls.push(new THREE.Vector3(toX(si + 2.5), 0, toZ(sj + 4)));
+    info.npcSpots[who] = { pos: new THREE.Vector3(toX(si + 2.5), 0, toZ(sj + 0.6)), yaw: 0 };
   }
   // planters with flowers at the piazza corners
   for (const [pi, pj] of [[sq.i0 + 2, sq.j0 + 2], [sq.i1 - 4, sq.j0 + 2], [sq.i0 + 9, sq.j1 - 3], [sq.i1 - 11, sq.j1 - 3]]) {
@@ -455,11 +477,31 @@ export function placeTown(grid, rng, sets, layout, info) {
   const beachCells = [];
   for (let j = EDGE; j < GD - EDGE; j++)
     for (let i = EDGE; i < GW - EDGE; i++) if (grid.type[gidx(i, j)] === T_SAND) beachCells.push([i, j]);
+  // Luca's kiosk on the sand, near where the road meets the beach
+  const kioskCells = [];
+  {
+    const sandy = (i, j) => inGrid(i, j) && (grid.type[gidx(i, j)] === T_SAND || (grid.type[gidx(i, j)] === T_PATH && grid.zone[gidx(i, j)] === Z_BEACH)) && free(i, j);
+    const near = layout.pier ? [layout.pier.i, layout.pier.j] : [CI, CJ];
+    const cand = beachCells.slice().sort((a, b) => Math.hypot(a[0] - near[0], a[1] - near[1]) - Math.hypot(b[0] - near[0], b[1] - near[1]));
+    for (const [ci, cj] of cand) {
+      if (Math.hypot(ci - near[0], cj - near[1]) < 6) continue;
+      const i0 = ci - 2, j0 = cj - 1;
+      let ok = true;
+      for (let j = j0 - 1; ok && j < j0 + 6; j++) for (let i = i0 - 1; i < i0 + 6; i++) if (!sandy(i, j)) { ok = false; break; }
+      if (!ok) continue;
+      kiosk(stat, lampGlow, rng, i0, j0);
+      kioskCells.push([i0 + 2, j0 + 2]);
+      for (let j = j0; j < j0 + 3; j++) for (let i = i0; i < i0 + 5; i++) block(i, j);
+      info.npcSpots.luca = { pos: new THREE.Vector3(toX(i0 + 2.5), 0, toZ(j0 + 1.1)), yaw: 0 };
+      info.kiosk = new THREE.Vector3(toX(i0 + 2.5), 0, toZ(j0 + 4));
+      break;
+    }
+  }
   const umbrellas = [];
   const nUmb = Math.min(beachCells.length / 60, rng.int(8, 14));
   for (let t = 0; t < 600 && umbrellas.length < nUmb; t++) {
     const [i, j] = rng.pick(beachCells);
-    if (!free(i, j) || !farFrom(umbrellas, i, j, 7)) continue;
+    if (!free(i, j) || !farFrom(umbrellas, i, j, 7) || !farFrom(kioskCells, i, j, 9)) continue;
     let ok = true;
     for (let dj = -2; dj <= 2 && ok; dj++) for (let di = -2; di <= 2; di++) if (!inGrid(i + di, j + dj) || grid.type[gidx(i + di, j + dj)] !== T_SAND) { ok = false; break; }
     if (!ok) continue;
@@ -484,6 +526,42 @@ export function placeTown(grid, rng, sets, layout, info) {
     }
   }
   for (const f of layout.fields) fence(stat, grid, rng, f);
+
+  // ---- townspeople: a free cell near a seeded spot (blocked so the player can't walk through) ----
+  const spotOk = (i, j) => {
+    for (let dj = -1; dj <= 1; dj++)
+      for (let di = -1; di <= 1; di++) {
+        const a = i + di, b = j + dj;
+        if (!inGrid(a, b) || !free(a, b)) return false;
+        const t = grid.type[gidx(a, b)];
+        if (t === T_WATER || t === T_BUILDING || t === T_FIELD || H(a, b) !== H(i, j)) return false;
+      }
+    return true;
+  };
+  const place = (who, ti, tj, yawFn) => {
+    for (let r = 0; r < 12; r++)
+      for (let dj = -r; dj <= r; dj++)
+        for (let di = -r; di <= r; di++) {
+          if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+          const i = Math.round(ti) + di, j = Math.round(tj) + dj;
+          if (!spotOk(i, j)) continue;
+          block(i, j);
+          const pos = new THREE.Vector3(toX(i + 0.5), H(i, j) * S, toZ(j + 0.5));
+          info.npcSpots[who] = { pos, yaw: yawFn(pos) };
+          return;
+        }
+  };
+  const faceFountain = (p) => Math.atan2(info.fountain.x - p.x, info.fountain.z - p.z);
+  const seaYaw = { south: 0, north: Math.PI, east: Math.PI / 2, west: -Math.PI / 2 }[layout.seaDir];
+  const frontYaw = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 };
+  place('paolo', fi + 5, fj + 4, faceFountain);
+  place('giulia', fi - 5, fj + 4, faceFountain);
+  // Chiara: by a beach umbrella away from Luca's kiosk
+  const kioskCell = info.kiosk ? [info.kiosk.x / S + GW / 2, info.kiosk.z / S + GD / 2] : [-99, -99];
+  const farUmb = umbrellas.filter(([a, b]) => Math.hypot(a - kioskCell[0], b - kioskCell[1]) > 16);
+  if (farUmb.length) { const [ui, uj] = farUmb[rng.int(0, farUmb.length - 1)]; place('chiara', ui + 1, uj + 2, () => seaYaw); }
+  const farm = layout.houses.find((x) => x.farm);
+  if (farm) place('franco', farm.doorCell[0] + 3, farm.doorCell[1] + (farm.front === 's' ? 1 : farm.front === 'n' ? -1 : 0), () => frontYaw[farm.front]);
 
   // ---- props near houses: barrels, crates, potted plants ----
   for (const h of layout.houses) {
@@ -604,7 +682,7 @@ function house(set, glow, rng, h) {
   const W = rot ? h.d : h.w, D = rot ? h.w : h.d; // local width (along the front) and depth
   const f = frame({ ...h, w: W, d: D });
   const B = (s, lx, k, lz, sx, sy, sz, c) => { const [a, b, cc, x, y, z] = f(lx, k, lz, sx, sy, sz); s.box(a, b, cc, x, y, z, c); };
-  const storeys = h.farm ? 2 : rng.chance(0.55) ? 2 : 1;
+  const storeys = h.farm || h.hotel ? 2 : rng.chance(0.55) ? 2 : 1;
   const wallH = storeys === 2 ? 10 : 6;
   const plaster = h.farm ? rng.pick(STONES) : rng.pick(PLASTERS);
   const shutter = rng.pick(SHUTTERS);
@@ -680,11 +758,34 @@ function house(set, glow, rng, h) {
       for (const lx of [0, W - 1]) B(set, lx, k - 0.8, z0 + 1, 1, 0.8, z1 - z0 - 2, shade(plaster, rng, 0.04));
     }
   }
+  let hotel = null;
+  if (h.hotel) {
+    // sign board above the door, reception desk with a bell and a potted plant outside
+    B(set, doorX - 1, 5.15, D, 4, 1.1, 0.2, shade('#2f4a5f', rng, 0.03));
+    B(set, doorX - 1.15, 5.05, D + 0.05, 4.3, 0.12, 0.2, '#d8b04a');
+    B(set, doorX - 1.15, 6.2, D + 0.05, 4.3, 0.12, 0.2, '#d8b04a');
+    B(set, doorX - 3.2, 0, D + 1.25, 1.8, 1.9, 0.7, shade('#6e4527', rng, 0.03));
+    B(set, doorX - 3.3, 1.9, D + 1.15, 2.0, 0.15, 0.9, shade('#4a2f1e', rng, 0.03));
+    B(set, doorX - 2.0, 2.05, D + 1.5, 0.3, 0.18, 0.3, '#d8b04a'); // bell
+    B(set, doorX - 3.05, 2.05, D + 1.35, 0.5, 0.05, 0.6, '#f4f1e8'); // guest book
+    B(set, doorX - 4.6, 0, D + 0.3, 0.8, 0.8, 0.8, shade('#b8714a', rng, 0.05));
+    B(set, doorX - 4.7, 0.8, D + 0.2, 1.0, 1.2, 1.0, shade('#4c8a36', rng, 0.06));
+    const at = (lx, k, lz) => { const [a, b, c] = f(lx, k, lz, 0, 0, 0); return new THREE.Vector3(toX(a), b * S, toZ(c)); };
+    const yaw = { s: 0, n: Math.PI, e: Math.PI / 2, w: -Math.PI / 2 }[h.front];
+    const cellOf = (lx, lz) => { const [a, , c] = f(lx, 0, lz, 0, 0, 0); return [Math.floor(a), Math.floor(c)]; };
+    hotel = {
+      sign: { pos: at(doorX + 1, 5.7, D + 0.22), yaw, w: 3.6 * S, h: 0.85 * S },
+      npc: { pos: at(doorX - 2.3, 0, D + 0.55), yaw },
+      desk: at(doorX - 2.3, 0, D + 1.6),
+      blockCells: [cellOf(doorX - 2.7, D + 1.5), cellOf(doorX - 1.7, D + 1.5), cellOf(doorX - 2.3, D + 0.5), cellOf(doorX - 4.2, D + 0.7)],
+    };
+  }
   if (rng.chance(0.6)) {
     const cx = rng.int(1, W - 3);
     B(set, cx, wallH, Math.floor(D / 2) - 2, 1.4, layers * 0.8 + 1.6, 1.4, shade('#a8968a', rng, 0.05));
     B(set, cx - 0.15, wallH + layers * 0.8 + 1.6, Math.floor(D / 2) - 2.15, 1.7, 0.35, 1.7, '#6a5a52');
   }
+  return hotel;
 }
 
 // Window pane: glass in the `glow` set (dark by day, warm at night), recessed in the wall.
@@ -739,18 +840,48 @@ function bench(set, rng, i, j, along) {
   }
 }
 
-function stall(set, rng, i, j) {
+function stall(set, rng, i, j, kind = 'fruit') {
   const wood = shade('#8a5a36', rng, 0.05);
   const canvas = rng.pick([['#b8332c', '#f2ead8'], ['#2f6b45', '#f2ead8'], ['#d08a2a', '#f2ead8'], ['#2d5d8c', '#f2ead8']]);
   set.box(i, 0, j + 1, 5, 1.8, 1.4, wood);
   set.box(i - 0.1, 1.8, j + 0.9, 5.2, 0.15, 1.6, shade('#a8743f', rng, 0.04));
   for (const x of [0, 4.7]) for (const z of [0.2, 2.5]) set.box(i + x, 0, j + z, 0.3, 4.4, 0.3, wood);
   for (let x = 0; x < 5; x += 0.5) set.box(i - 0.2 + x, 4.4, j - 0.2, 0.5, 0.25, 3.4, shade(canvas[Math.round(x * 2) % 2], rng, 0.03));
+  if (kind === 'bread') {
+    // loaves, focacce and a glass case of cannoli
+    for (let n = 0; n < 4; n++) set.box(i + 0.3 + n * 0.62, 1.95, j + 1.15, 0.5, 0.32, 0.9, shade(rng.pick(['#c08a48', '#d9a35a', '#b07a3a']), rng, 0.06));
+    set.box(i + 2.9, 1.95, j + 1.0, 1.8, 0.12, 1.2, shade('#e2b25a', rng, 0.04));
+    set.box(i + 2.95, 2.07, j + 1.05, 1.7, 0.6, 1.1, '#d8eef2', 0.95);
+    for (let n = 0; n < 4; n++) set.box(i + 3.1 + n * 0.38, 2.1, j + 1.3, 0.28, 0.18, 0.5, '#f4e2b8');
+    set.box(i + 0.2, 3.4, j + 2.55, 4.6, 0.7, 0.12, shade('#f2ead8', rng, 0.02)); // banner board
+    set.box(i + 1.0, 3.55, j + 2.62, 3.0, 0.4, 0.06, shade('#b8332c', rng, 0.03));
+    return;
+  }
   // produce
   for (let n = 0; n < 6; n++) {
     const c = rng.pick(['#d23a2a', '#f2d23a', '#e98a2a', '#6a9a3a', '#8a3a6a', '#f4e8c0']);
     set.box(i + 0.3 + n * 0.75, 1.95, j + 1.1, 0.6, 0.35, 1.0, shade(c, rng, 0.08));
   }
+}
+
+// Beach kiosk: little wooden hut with a counter facing +z, a striped roof and a glowing ice-cream case.
+function kiosk(set, glow, rng, i, j) {
+  const wood = shade('#e8e0d0', rng, 0.03), trim = shade('#2d7d9a', rng, 0.03);
+  set.box(i, 0, j, 5, 4.2, 0.4, wood); // back wall
+  set.box(i, 0, j, 0.3, 4.2, 2.6, wood); // sides
+  set.box(i + 4.7, 0, j, 0.3, 4.2, 2.6, wood);
+  set.box(i + 0.3, 0, j + 2.0, 4.4, 1.8, 0.6, trim); // counter
+  set.box(i + 0.2, 1.8, j + 1.9, 4.6, 0.15, 0.9, shade('#f2ead8', rng, 0.02));
+  glow.box(i + 0.6, 1.95, j + 2.05, 1.6, 0.5, 0.6, '#cfeef7'); // ice-cream case (glows at night)
+  for (let n = 0; n < 4; n++) set.box(i + 0.75 + n * 0.36, 2.0, j + 2.2, 0.28, 0.2, 0.3, ['#f4c6d8', '#f2e2a8', '#8a5a3a', '#a8d8a0'][n]);
+  set.box(i + 2.8, 1.95, j + 2.1, 0.7, 0.4, 0.5, shade('#d9a35a', rng, 0.05)); // pizzette
+  // striped roof over the back half only, and a valance on two posts at the front: the seller stays visible
+  for (let x = 0; x < 6; x += 0.5) set.box(i - 0.5 + x, 4.2, j - 0.3, 0.5, 0.3, 1.5, shade(Math.round(x * 2) % 2 ? '#f4f1e8' : '#2d9ab8', rng, 0.03));
+  for (const x of [0, 4.75]) set.box(i + x, 1.8, j + 2.35, 0.25, 3.2, 0.25, wood);
+  for (let x = 0; x < 5; x += 0.5) set.box(i + x, 4.7, j + 2.3, 0.5, 0.35, 0.35, shade(Math.round(x * 2) % 2 ? '#f4f1e8' : '#2d9ab8', rng, 0.03));
+  set.box(i + 0.3, 2.6, j + 0.4, 4.4, 0.12, 0.5, shade('#8a6140', rng, 0.03)); // shelf with bottles
+  for (let n = 0; n < 8; n++) set.box(i + 0.5 + n * 0.5, 2.72, j + 0.5, 0.22, 0.55, 0.22, shade(rng.pick(['#e9b83a', '#d23a2a', '#3d8a4a', '#f4f1e8']), rng, 0.05));
+  set.box(i + 1.2, 5.05, j + 2.4, 2.6, 0.6, 0.12, trim); // sign board
 }
 
 function planter(set, rng, i, j) {

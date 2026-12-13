@@ -208,16 +208,33 @@ export function buildTrattoria(grid, rng, sets) {
   L(stat, 1.8, 4.6, 0.9, 2.4, 0.9, 2.3, shade('#9c5a34', r, 0.03));
   L(stat, 2.1, 5.5, 1.2, 1.8, 1.5, 1.6, shade('#8a4f2e', r, 0.03));
 
-  // prep counter along back wall
-  for (let lx = 4; lx <= 8; lx++) {
+  // prep counter along back wall (lx 4..6); the sink takes lx 7..8
+  for (let lx = 4; lx <= 6; lx++) {
     L(stat, lx, 0, 1, 1, 2, 1, shade(lx % 2 ? '#e9e2d2' : '#2f5c8a', r, 0.04)); // majolica tiles
     block(lx, 1);
   }
-  L(stat, 3.95, 2, 0.95, 5.1, 0.2, 1.1, shade(wood, r, 0.03));
+  L(stat, 3.95, 2, 0.95, 3.1, 0.2, 1.1, shade(wood, r, 0.03));
   L(stat, 4.4, 2.2, 1.2, 1.2, 0.12, 0.7, shade('#c49a63', r, 0.03)); // board
   for (let n = 0; n < 4; n++) L(stat, 4.5 + n * 0.25, 2.32, 1.4, 0.2, 0.2, 0.2, shade('#d23a2a', r, 0.06));
-  L(stat, 6.1, 2.2, 1.15, 0.8, 0.45, 0.8, shade('#e8c35a', r, 0.04)); // cheese wheel
-  L(stat, 7.3, 2.2, 1.3, 1.1, 0.35, 0.5, shade('#c08a48', r, 0.04)); // bread
+  L(stat, 5.8, 2.2, 1.15, 0.8, 0.45, 0.8, shade('#e8c35a', r, 0.04)); // cheese wheel
+  // ---- dishwashing station: stone sink, tap, dirty plates, drying rack ----
+  const sinkStone = '#cfc8b8';
+  L(stat, 7, 0, 1, 2, 1.7, 1.05, shade(sinkStone, r, 0.03)); // cabinet
+  L(stat, 7.05, 0.3, 2.04, 0.9, 1.1, 0.04, shade(darkWood, r, 0.03)); // cupboard doors
+  L(stat, 8.05, 0.3, 2.04, 0.9, 1.1, 0.04, shade(darkWood, r, 0.03));
+  L(stat, 6.95, 1.7, 0.95, 2.1, 0.5, 0.2, shade(sinkStone, r, 0.03)); // basin rim: back
+  L(stat, 6.95, 1.7, 1.85, 2.1, 0.5, 0.2, shade(sinkStone, r, 0.03)); // front
+  L(stat, 6.95, 1.7, 1.15, 0.2, 0.5, 0.7, shade(sinkStone, r, 0.03)); // left
+  L(stat, 8.85, 1.7, 1.15, 0.2, 0.5, 0.7, shade(sinkStone, r, 0.03)); // right
+  L(stat, 7.15, 1.7, 1.15, 1.7, 0.32, 0.7, '#7fb7c9', 1.05); // soapy water
+  for (let n = 0; n < 5; n++) L(stat, 7.3 + r.range(0, 1.3), 2.02, 1.25 + r.range(0, 0.45), 0.18, 0.1, 0.18, '#f4f6f6'); // suds
+  L(stat, 7.85, 2.2, 0.95, 0.15, 0.9, 0.15, shade('#b0643a', r, 0.03)); // copper tap
+  L(stat, 7.85, 2.95, 0.95, 0.15, 0.15, 0.5, shade('#b0643a', r, 0.03));
+  for (let n = 0; n < 5; n++) L(stat, 6.1 + (n % 2) * 0.03, 2.2 + n * 0.09, 1.25, 0.75, 0.07, 0.65, shade(n % 2 ? '#e9e4d8' : '#d8d0bc', r, 0.03)); // dirty plates
+  L(stat, 6.35, 2.65, 1.45, 0.25, 0.08, 0.2, '#a8432c'); // sauce stain
+  L(stat, 7.0, 2.7, 0.95, 2.0, 0.12, 0.35, shade(darkWood, r, 0.03)); // drying rack
+  for (let n = 0; n < 6; n++) L(stat, 7.15 + n * 0.3, 2.82, 1.0, 0.06, 0.6, 0.6, shade('#f2efe8', r, 0.02));
+  block(7, 1); block(8, 1);
   // wall shelf with jars
   L(stat, 3.95, 4.2, 0.95, 5.1, 0.15, 0.8, shade(darkWood, r, 0.03));
   for (let x = 4.1; x < 8.8; x += 0.55) {
@@ -459,11 +476,18 @@ export function buildTrattoria(grid, rng, sets) {
 
   const doorCenter = new THREE.Vector3(toX(BX0 + (DOOR[0] + DOOR[1] + 1) / 2), 0, toZ(BZ0 + BD));
   const marcoPos = new THREE.Vector3(toX(BX0 + 15.5), 0, toZ(BZ0 + 3.3));
+  // the cook stands by the stove; the player works at the sink
+  block(3, 3);
+  const rosaPos = new THREE.Vector3(toX(BX0 + 3.5), 0, toZ(BZ0 + 3.5));
+  const sink = {
+    pos: new THREE.Vector3(toX(BX0 + 8), toY(2.4), toZ(BZ0 + 1.5)),
+    stand: new THREE.Vector3(toX(BX0 + 8), 0, toZ(BZ0 + 2.75)),
+  };
   const bounds = {
     minX: toX(BX0 + 0.7), maxX: toX(BX0 + BW - 0.7),
     minZ: toZ(BZ0 + 0.7), maxZ: toZ(BZ0 + BD - 0.45),
   };
-  return { lamps, candle, sign, doorCenter, marcoPos, bounds, doorI: BX0 + DOOR[0] + 1 };
+  return { lamps, candle, sign, doorCenter, marcoPos, rosaPos, sink, bounds, doorI: BX0 + DOOR[0] + 1 };
 }
 
 function barrelInterior(L, set, r, lx, lz, wood) {

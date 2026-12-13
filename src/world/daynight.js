@@ -76,6 +76,7 @@ export function createDayNight({ scene, sun, hemi, mats, lampLights, interior })
     mats.glow.color.setScalar(1 + L * 0.5);
     mats.water.color.copy(cur.water);
     mats.sign.emissiveIntensity = L * 0.35;
+    if (mats.hotelSign) mats.hotelSign.emissiveIntensity = L * 0.35;
     for (const l of lampLights) l.userData.level = L;
     interior.level = 1 + L * 0.6;
     return dir;

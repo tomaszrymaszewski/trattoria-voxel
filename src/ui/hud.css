@@ -38,3 +38,46 @@
 .hud-hint b { color: #a4382a; }
 @media (max-width: 560px) { .hud-meter { grid-template-columns: 96px 110px; } .hud-label i { display: none; } }
 @media (prefers-reduced-motion: reduce) { .hud-meter.low .hud-fill, .hud-coins.bump { animation: none; } }
+
+/* contextual hints: what to do next (do), needs (need), Italian phrases to try (say) */
+.hud-hint.hint-do { background: rgba(38, 24, 14, 0.86); color: #fbe9c6; border-color: #d9a35a; }
+.hud-hint.hint-do b { color: #ffd27a; }
+.hud-hint.hint-say { background: rgba(244, 238, 222, 0.95); color: #2f3a26; border-color: #6f8f4a; }
+.hud-hint.hint-say b { color: #3f6b2a; }
+.hud-hint i { font-style: italic; }
+.hud-hint kbd {
+  display: inline-block; min-width: 1.1em; padding: 0 5px; border-radius: 3px; text-align: center;
+  background: #fbe9c6; color: #3a2414; box-shadow: 0 2px 0 #b07a3a; font: 600 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.hud-toasts { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 12; pointer-events: none; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; }
+.hud-toasts[hidden], .hud-floats[hidden] { display: none; }
+.hud-toast {
+  padding: 8px 14px; border-radius: 6px; font-size: 14px; font-weight: 600; max-width: min(460px, calc(100vw - 32px)); text-align: center;
+  background: rgba(38, 24, 14, 0.9); color: #fbe9c6; border: 2px solid #d9a35a; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  animation: hud-toast-in 0.3s ease-out; transition: opacity 0.45s, transform 0.45s;
+}
+.hud-toast b { color: #ffd27a; }
+.hud-toast.out { opacity: 0; transform: translateY(-8px); }
+@keyframes hud-toast-in { from { opacity: 0; transform: translateY(-8px); } }
+.hud-floats { position: absolute; inset: 0; pointer-events: none; z-index: 11; overflow: hidden; }
+.hud-float {
+  position: absolute; left: 0; top: 0; margin: -10px 0 0 -12px; font: 800 18px/1 ui-monospace, 'SF Mono', Menlo, monospace; color: #ffd84a;
+  text-shadow: 0 2px 0 #7a4a10, 0 0 6px rgba(0, 0, 0, 0.4); animation: hud-float-up 1.1s ease-out forwards;
+}
+@keyframes hud-float-up { to { margin-top: -54px; opacity: 0; } }
+
+/* marker pointing at the current goal (sink, food, hotel, Marco) */
+.goal-marker { position: absolute; left: 0; top: 0; z-index: 9; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 3px; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; transition: opacity 0.3s; }
+.goal-marker[hidden] { display: none; }
+.goal-marker .gm-pin { width: 16px; height: 16px; transform: rotate(45deg); background: #ffd27a; border: 2px solid #7a4a10; box-shadow: 0 0 10px rgba(255, 210, 122, 0.8); animation: gm-bob 1.2s ease-in-out infinite; }
+.goal-marker .gm-label { padding: 2px 7px; border-radius: 4px; background: rgba(38, 24, 14, 0.82); color: #fbe9c6; font-size: 12px; font-weight: 600; white-space: nowrap; }
+@keyframes gm-bob { 50% { translate: 0 -4px; } }
+
+/* sleep: fade to black and a short "morning" card */
+.sleep-fade { position: absolute; inset: 0; z-index: 30; background: #0b0806; opacity: 0; pointer-events: none; transition: opacity 1.2s ease; display: grid; place-items: center; font-family: Georgia, 'Times New Roman', serif; }
+.sleep-fade.on { opacity: 1; pointer-events: auto; }
+.sleep-fade .sf-text { color: #fbe9c6; text-align: center; opacity: 0; transition: opacity 0.6s; }
+.sleep-fade .sf-text.on { opacity: 1; }
+.sleep-fade .sf-title { font-size: 34px; font-style: italic; color: #ffd27a; }
+.sleep-fade .sf-sub { margin-top: 8px; font: 15px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #d9b98a; }
+@media (prefers-reduced-motion: reduce) { .goal-marker .gm-pin, .hud-float { animation: none; } }

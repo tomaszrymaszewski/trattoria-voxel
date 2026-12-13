@@ -10,10 +10,14 @@ const SPEED = 3.2; // m/s
 const silhouetteMat = new THREE.MeshBasicMaterial({
   color: '#ffd9a0', transparent: true, opacity: 0.38, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false,
 });
+// Townspeople get a fainter, cooler silhouette so they can be found behind houses too.
+export const npcSilhouetteMat = new THREE.MeshBasicMaterial({
+  color: '#cfe6ff', transparent: true, opacity: 0.26, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false,
+});
 // Ordering trick: the player itself is moved into the transparent pass (opacity 1) with a later
 // renderOrder than the silhouette. So the silhouette is tested only against the world's depth,
 // and the player then draws over it wherever it is actually visible.
-function addOccludedSilhouette(root) {
+export function addOccludedSilhouette(root, mat = silhouetteMat) {
   const meshes = [];
   const own = new Map();
   root.traverse((o) => { if (o.isMesh) meshes.push(o); });
@@ -26,7 +30,7 @@ function addOccludedSilhouette(root) {
     }
     m.material = own.get(m.material);
     m.renderOrder = 11;
-    const ghost = new THREE.Mesh(m.geometry, silhouetteMat);
+    const ghost = new THREE.Mesh(m.geometry, mat);
     ghost.position.copy(m.position);
     ghost.rotation.copy(m.rotation);
     ghost.scale.copy(m.scale);
@@ -71,9 +75,9 @@ export function createPlayer(scene, start) {
 
   const vel = new THREE.Vector3();
   const want = new THREE.Vector3();
-  let phase = 0, swing = 0, groundY = start.y;
+  let phase = 0, swing = 0, groundY = start.y, scrubT = 0;
 
-  function update(dt, keys, frozen, grid, speedMul = 1) {
+  function update(dt, keys, frozen, grid, speedMul = 1, scrub = false) {
     want.set(0, 0, 0);
     if (!frozen) {
       if (keys.has('KeyW') || keys.has('ArrowUp')) want.z -= 1;
@@ -96,8 +100,17 @@ export function createPlayer(scene, start) {
     const s = Math.sin(phase) * 0.7 * swing;
     legL.rotation.x = s;
     legR.rotation.x = -s;
-    armL.rotation.x = -s * 0.9;
-    armR.rotation.x = s * 0.9;
+    if (scrub) {
+      // washing dishes: both forearms in the sink, scrubbing in small circles
+      scrubT += dt;
+      armL.rotation.x = -1.05 + Math.sin(scrubT * 9) * 0.18;
+      armR.rotation.x = -1.05 + Math.cos(scrubT * 9) * 0.18;
+      armL.rotation.z = 0.25; armR.rotation.z = -0.25;
+    } else {
+      armL.rotation.x = -s * 0.9;
+      armR.rotation.x = s * 0.9;
+      armL.rotation.z = armR.rotation.z = 0;
+    }
     body.position.y = Math.abs(Math.cos(phase)) * 0.05 * swing;
     head.rotation.z = Math.sin(phase * 0.5) * 0.03 * swing;
   }

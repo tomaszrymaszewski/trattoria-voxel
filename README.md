@@ -1,16 +1,16 @@
 # Trattoria — learn Italian by talking (voxel game)
 
 A small voxel town by the sea (Vite + Three.js) where you talk **out loud in Italian** with the
-people you meet. Marco, the owner of the trattoria in the middle of town, answers in simple A1–A2
-Italian, with subtitles above his head and a spoken voice.
+people you meet. Everyone answers in simple A1–A2 Italian, with subtitles above their head and a
+spoken voice. You work for coins, spend them on food, and find a bed for the night.
 
 ## The game so far
 
 - **Start screen:** enter your name and country, then Play (or Continue / New game when there is a
   save) and Settings. Name and country stay in memory for this session only and are passed to the
   NPC prompt, so Marco can greet you by name. They are not saved.
-- **Saving:** progress goes to `localStorage`: seed, position, clock, coins, hunger, tiredness and
-  the conversation with Marco. It saves every 10 s, on pause and quit, and when the tab is hidden.
+- **Saving:** progress goes to `localStorage`: seed, position, clock, coins, hunger, tiredness, job
+  progress and the conversation with each person. It saves every 10 s, on pause and quit, and when the tab is hidden.
 - **Settings:** microphone and speaker dropdowns built from `navigator.mediaDevices.enumerateDevices`.
   The chosen mic is used for recording. The chosen speaker is applied with `AudioContext.setSinkId`
   in browsers that support it (Chrome, Edge); elsewhere the menu says so and audio uses the default
@@ -25,7 +25,27 @@ Italian, with subtitles above his head and a spoken voice.
 - **HUD:** time, coins, a hunger bar and a tiredness meter. Both drain over the day, and tiredness
   drains 1.5× faster while working. Below 30 % a hint appears; when tired you also walk up to 30 %
   slower and the screen edges darken.
-- **Coming next:** work (the only way to earn coins), and food and lodging to spend them on.
+- **Hints:** a small panel under the meters always says what to do next ("Press E to talk to Anna",
+  "Hold Space to speak", "Go to the kitchen to wash dishes", "You're hungry: buy food", …), with an
+  Italian phrase to try when it helps. A marker on screen points at the current goal (Marco, the
+  sink, the nearest food, the hotel).
+- **Work:** Marco offers you a job washing dishes. When he does, a hint tells you to end the
+  conversation and go to the sink in the kitchen; it disappears once you start. Press E at the sink
+  to work. Time runs 6× faster while you wash, you earn 5 coins per game hour (the coin counter
+  ticks up), and tiredness drains faster. Now and then Rosa (the cook) or Marco talks to you; time
+  slows back down and you have to answer before you can get back to work. When and what they ask is
+  seeded per day and shift, so it varies but replays the same for the same save. Press E or walk
+  away to stop. You stop automatically when too hungry or too tired.
+- **Food:** Anna (panini) and Giuseppe (fruit) at the market stalls, Luca at the beach kiosk and
+  Marco in the trattoria sell food. Order in Italian; a successful order spends coins and fills the
+  hunger bar. Without enough coins they refuse.
+- **Sleep:** ask Sofia at the **Hotel Sole** near the square for a room (10 coins; no coins, no
+  room), or ask anyone if you can sleep at their house. Each person decides from their personality
+  and a seeded roll per day, so some say yes and some refuse. Sleeping fades to black, moves the
+  clock to 07:00 the next morning, fills tiredness and lowers hunger a little.
+- **People:** Marco and Rosa (trattoria), Anna and Giuseppe (market), Sofia (hotel), Paolo and
+  Giulia (square), Luca and Chiara (beach), Franco (farmhouse). Each has a short personality, a job
+  and their own Italian voice. They all use the same conversation module and voice pipeline.
 
 ## How the voice works
 
@@ -41,19 +61,26 @@ browser ──(WebSocket /api/agent: mic PCM in, agent events + PCM out)──�
 
 - **Listen:** Deepgram `nova-3` with `language: "it"`.
 - **Think:** `openai/gpt-oss-20b` via the `groq` provider, an **open-weight** model (Apache-2.0)
-  that **Deepgram manages** for the agent, so no OpenAI, Groq or Anthropic key is needed. It uses the
-  Marco system prompt in `server/agent.js`. *Not Claude.* Override with `DEEPGRAM_THINK_PROVIDER` /
-  `DEEPGRAM_THINK_MODEL`.
-- **Speak:** Aura-2 Italian voice `aura-2-dionisio-it` (male). Override with `DEEPGRAM_TTS_VOICE`.
-- Marco speaks first: an Italian `greeting` in the Settings message.
+  that **Deepgram manages** for the agent, so no OpenAI, Groq or Anthropic key is needed. *Not
+  Claude.* Override with `DEEPGRAM_THINK_PROVIDER` / `DEEPGRAM_THINK_MODEL`.
+- **Speak:** each person has an Aura-2 Italian voice (Marco: `aura-2-dionisio-it`; override his with
+  `DEEPGRAM_TTS_VOICE`).
+- **People:** `shared/npcs.js` lists every NPC (name, role, personality, voice, menu, how likely
+  they are to host you) and the work interruptions. The server builds each prompt from it in
+  `server/agent.js`; the browser only sends the NPC id and a little game context (coins, hour,
+  whether this NPC will host you today, the interruption id), which the server checks.
+- **Game actions** use the agent's client-side function calls: `offer_job` (Marco), `sell_food`,
+  `book_room` (hotel) and `offer_bed`. The browser checks coins, applies the effect and answers
+  with the result, so the NPC can only hand over food or a room the player actually paid for.
+- The NPC speaks first: an Italian `greeting` in the Settings message.
 - Audio: the browser captures the mic as 16 kHz linear16 (AudioWorklet) and plays the agent's
   24 kHz linear16 output with gapless Web Audio scheduling. The agent produces all of Marco's audio,
   so there is **no browser `speechSynthesis` fallback** any more.
 - Push-to-talk: real mic audio is sent only while Space is held. The rest of the time the browser
   streams silence, which keeps the session alive and lets the agent detect end of speech right after
   you release.
-- The conversation history lives in browser memory. If you leave and talk to Marco again, it is
-  replayed to the new agent session as `agent.context`.
+- Each person's conversation history is kept (and saved). If you leave and talk to them again, it
+  is replayed to the new agent session as `agent.context`.
 
 ## Prerequisites
 
@@ -70,7 +97,7 @@ cp .env.example .env
 
 Set `DEEPGRAM_API_KEY` in `.env`. Get it from the [Deepgram console](https://console.deepgram.com)
 → API Keys. It is used for every step: listen, think and speak. The server starts without a key;
-the game then shows a clear error ("Server is missing DEEPGRAM_API_KEY…") when you talk to Marco.
+the game then shows a clear error ("Server is missing DEEPGRAM_API_KEY…") when you talk to someone.
 `GET /api/health` shows whether the key is set.
 
 ## Run
@@ -88,11 +115,12 @@ An explicit `?seed=` starts that world; without it, Continue resumes your saved 
 | Key | Action |
 |---|---|
 | W A S D | move |
-| E | talk to Marco (when near him) |
+| E | talk to the person next to you; at the kitchen sink, start or stop washing dishes |
 | hold Space | speak (release when done; taps under 300 ms are ignored) |
 | Esc | leave the conversation; otherwise open the pause menu (Resume, Settings, Quit to start screen) |
 
-Holding Space while Marco is talking interrupts him.
+Holding Space while someone is talking interrupts them. When someone talks to you while you work,
+Esc only works after you have answered (or after 45 s, or if the mic or connection fails).
 
 ## Italian support (verified in Deepgram docs, 2026-12-12)
 

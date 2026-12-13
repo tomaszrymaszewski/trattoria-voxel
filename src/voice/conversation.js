@@ -1,13 +1,18 @@
-// Owned by task T2 (voice). CONTRACT — keep this exact API:
+// One shared conversation module for every NPC.
 //
-// export function createConversation({ uiRoot, getProfile?, onHistory? }) -> {
-//   open(): void            // enter conversation mode (called when player presses E near Marco)
-//   close(): void           // leave conversation mode (Esc also closes it internally)
-//   isOpen(): boolean       // main loop freezes player movement while true
-//   isSpeaking(): boolean   // true while Marco's reply audio is playing (for a talking animation)
-//   setAnchor(x, y, visible): void // called every frame with Marco's head position in CSS pixels; subtitles render there
-//   getHistory() / setHistory(list)  // transcript, for saving and loading
+// export function createConversation({ uiRoot, getProfile?, getContext?, onFunction?, onAssistantText?, onHistory? }) -> {
+//   open(npc, { forced }?): void  // npc = { id, name }; forced = the NPC spoke first and the player must answer
+//   close(): void                 // leave conversation mode (Esc also closes it internally)
+//   isOpen(): boolean             // main loop freezes player movement while true
+//   current(): npc | null
+//   isSpeaking(): boolean         // true while the NPC's reply audio is playing (for a talking animation)
+//   setAnchor(x, y, visible): void // called every frame with the NPC's head position in CSS pixels; subtitles render there
+//   closeAfterReply(cb): void     // close once the NPC has finished its current reply, then call cb
+//   getHistories() / setHistories(obj) // transcripts per NPC id, for saving and loading
 // }
+//
+// The agent can call client-side functions (sell_food, book_room, offer_bed, offer_job); they are
+// answered through onFunction(npcId, name, args) -> string, which the game uses to apply effects.
 //
 // Talks to the Deepgram Voice Agent through our server's /api/agent WebSocket proxy.
 // Push-to-talk: real mic audio is streamed only while Space is held; otherwise silence is
@@ -30,14 +35,16 @@ const KEEPALIVE_MS = 5000; // only when no audio is flowing (e.g. mic unavailabl
 const MAX_HISTORY = 24;
 
 const HINT = 'Hold SPACE to speak · Esc to leave';
+const FORCED_HINT = 'Hold SPACE to answer';
 const OFFLINE_HINT = 'Press SPACE to reconnect · Esc to leave';
+const FORCED_MAX_MS = 45000; // a forced conversation can always be left after this long
 const STATUS = {
-  connecting: 'Connecting to Marco…',
-  ready: 'Your turn',
-  listening: 'Listening…',
-  thinking: 'Marco is thinking…',
-  speaking: 'Marco is speaking',
-  offline: 'Disconnected',
+  connecting: (n) => `Connecting to ${n}…`,
+  ready: () => 'Your turn',
+  listening: () => 'Listening…',
+  thinking: (n) => `${n} is thinking…`,
+  speaking: (n) => `${n} is speaking`,
+  offline: () => 'Disconnected',
 };
 
 const DOTS = '<span class="vc-dots"><i></i><i></i><i></i></span>';
@@ -53,7 +60,14 @@ function el(tag, cls, html) {
 
 // Optional hooks: getProfile() -> {name, country} for the NPC prompt; onHistory(history) is called
 // whenever the transcript changes so the game can save it.
-export function createConversation({ uiRoot, getProfile = () => ({}), onHistory = () => {} }) {
+export function createConversation({
+  uiRoot,
+  getProfile = () => ({}),
+  getContext = () => ({}),
+  onFunction = () => 'ok',
+  onAssistantText = () => {},
+  onHistory = () => {},
+}) {
   // ---------- DOM ----------
   const root = el('div', 'vc-root');
   root.hidden = true;
@@ -86,7 +100,16 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
   // ---------- state ----------
   let isOpenFlag = false;
   let state = 'ready';
-  const history = []; // [{role, content}] in browser memory; replayed as agent context on reconnect
+  const histories = {}; // npc id -> [{role, content}]; replayed as agent context on reconnect
+  let npc = { id: 'marco', name: 'Marco' };
+  let history = []; // the current NPC's transcript
+  let forced = false; // the NPC spoke first (work interruption): the player has to answer
+  let answered = false; // forced: the player answered and the NPC replied
+  let userSinceOpen = false;
+  let openedAt = 0;
+  let hadTrouble = false; // an error/offline happened: never trap the player in a forced talk
+  let pendingClose = null; // { cb, t, sawAudio, quietSince }
+  let autoCloseAt = 0;
   let ctx = null; // AudioContext (created on first open, inside the E key gesture)
   let player = null;
   let conn = null;
@@ -109,9 +132,13 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
   function setState(s) {
     state = s;
     panel.dataset.state = s;
-    statusEl.textContent = STATUS[s] || '';
-    hintEl.textContent = s === 'offline' ? OFFLINE_HINT : HINT;
+    statusEl.textContent = STATUS[s] ? STATUS[s](npc.name) : '';
+    hintEl.textContent = baseHint();
     marco.classList.toggle('vc-speaking', s === 'speaking');
+  }
+
+  function baseHint() {
+    return state === 'offline' ? OFFLINE_HINT : forced && !answered ? FORCED_HINT : HINT;
   }
 
   function setBubble(b, content, { pending = false } = {}) {
@@ -130,6 +157,7 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
   }
 
   function showError(msg) {
+    hadTrouble = true;
     errorEl.textContent = msg;
     errorEl.classList.add('vc-show');
     clearTimeout(errorTimer);
@@ -145,7 +173,7 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
     hintEl.classList.add('vc-flash');
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => {
-      hintEl.textContent = state === 'offline' ? OFFLINE_HINT : HINT;
+      hintEl.textContent = baseHint();
       hintEl.classList.remove('vc-flash');
     }, 1800);
   }
@@ -169,6 +197,7 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
     conn = connectAgent({
       history: history.slice(-MAX_HISTORY),
       profile: getProfile(),
+      context: { ...getContext(npc.id), npc: npc.id },
       onEvent,
       onAudio,
       onClose: ({ code, reason, everConnected }) => {
@@ -179,11 +208,12 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
         if (!errorEl.classList.contains('vc-show')) {
           showError(
             everConnected
-              ? `Connection to Marco was closed${reason ? `: ${reason}` : ''}.`
+              ? `Connection to ${npc.name} was closed${reason ? `: ${reason}` : ''}.`
               : `Cannot reach the voice server (code ${code}). Is \`npm run dev\` running?`
           );
         }
         pressing = live = false;
+        hadTrouble = true;
         setState('offline');
       },
     });
@@ -210,13 +240,14 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
           } else {
             pushHistory('user', content);
           }
+          userSinceOpen = true;
           setBubble(you, history[history.length - 1].content);
           setBubble(marco, '', { pending: true });
           dropAgentAudio = false;
           if (!pressing) setState('thinking');
           wait(NO_REPLY_MS, () => {
             if (state !== 'thinking') return;
-            showError('Marco did not answer. Try again.');
+            showError(`${npc.name} did not answer. Try again.`);
             restoreLastExchange();
             setState('ready');
           });
@@ -230,10 +261,22 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
             pushHistory('assistant', content);
             setBubble(marco, content);
           }
+          if (forced && userSinceOpen && !answered) { answered = true; hintEl.textContent = baseHint(); }
+          onAssistantText(npc.id, content);
         }
         lastRole = msg.role;
         break;
       }
+      case 'FunctionCallRequest':
+        for (const f of msg.functions || []) {
+          if (!f.client_side) continue;
+          let args = {};
+          try { args = f.arguments ? JSON.parse(f.arguments) : {}; } catch { /* keep {} */ }
+          let content;
+          try { content = onFunction(npc.id, f.name, args); } catch (err) { content = `error: ${err.message}`; }
+          conn?.sendJson({ type: 'FunctionCallResponse', id: f.id, name: f.name, content: String(content ?? 'ok') });
+        }
+        break;
       case 'AgentThinking':
         if (!pressing && state !== 'speaking') setState('thinking');
         break;
@@ -255,6 +298,7 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
     if (!isOpenFlag || pressing || dropAgentAudio || !player) return;
     wait(0);
     player.enqueue(buf);
+    if (pendingClose) pendingClose.sawAudio = true;
     if (state !== 'speaking') setState('speaking');
   }
 
@@ -339,6 +383,10 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
     if (!isOpenFlag) return;
     if (e.code === 'Escape') {
       e.preventDefault();
+      if (forced && !answered && !hadTrouble && performance.now() - openedAt < FORCED_MAX_MS) {
+        flashHint(`Rispondi! ${npc.name} is waiting: hold SPACE to answer`);
+        return;
+      }
       close();
     } else if (e.code === 'Space') {
       e.preventDefault();
@@ -355,7 +403,19 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
   // Speaking -> ready when playback drains; KeepAlive if no audio is flowing.
   function tick() {
     if (!isOpenFlag) return;
+    const now = performance.now();
     if (state === 'speaking' && !player?.isPlaying()) setState('ready');
+    // a forced exchange closes itself once the NPC has answered (back to work)
+    if (forced && answered && state === 'ready' && !pressing) {
+      autoCloseAt ||= now + 1500;
+      if (now >= autoCloseAt) return close();
+    } else autoCloseAt = 0;
+    if (pendingClose) {
+      const quiet = !player?.isPlaying() && state !== 'thinking' && !pressing;
+      if (!quiet) pendingClose.quietSince = 0;
+      else pendingClose.quietSince ||= now;
+      if ((pendingClose.sawAudio && quiet && now - pendingClose.quietSince > 1200) || now - pendingClose.t > 15000) return close();
+    }
     if (conn?.isReady() && performance.now() - lastSend > KEEPALIVE_MS) {
       conn.sendJson({ type: 'KeepAlive' });
       lastSend = performance.now();
@@ -363,9 +423,19 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
   }
 
   // ---------- public API ----------
-  function open() {
+  function open(who = { id: 'marco', name: 'Marco' }, opts = {}) {
     if (isOpenFlag) return;
     isOpenFlag = true;
+    npc = who;
+    history = histories[npc.id] ||= [];
+    forced = !!opts.forced;
+    answered = false;
+    userSinceOpen = false;
+    hadTrouble = false;
+    autoCloseAt = 0;
+    pendingClose = null;
+    openedAt = performance.now();
+    marco.querySelector('.vc-label').textContent = npc.name;
     root.hidden = false;
     clearError();
     restoreLastExchange();
@@ -383,7 +453,7 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
     startMic(); // asks for permission now (E press is a user gesture), not mid push-to-talk
     lastSend = performance.now();
     tickTimer = setInterval(tick, 100);
-    connect(); // Marco greets first (agent greeting)
+    connect(); // the NPC greets first (agent greeting)
   }
 
   function close() {
@@ -403,9 +473,14 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
+    if (pendingClose) {
+      const { cb } = pendingClose;
+      pendingClose = null;
+      cb();
+    }
   }
 
-  // Subtitles follow Marco's head; dock to the top of the screen when he is off-screen.
+  // Subtitles follow the NPC's head; dock to the top of the screen when he is off-screen.
   const MARGIN = 12;
   function setAnchor(x, y, visible) {
     if (!isOpenFlag) return;
@@ -434,13 +509,25 @@ export function createConversation({ uiRoot, getProfile = () => ({}), onHistory 
     open,
     close,
     isOpen: () => isOpenFlag,
+    current: () => (isOpenFlag ? npc : null),
+    isForced: () => isOpenFlag && forced,
     isSpeaking: () => !!player?.isPlaying(),
     setAnchor,
-    getHistory: () => history,
-    setHistory(list) {
-      history.length = 0;
-      for (const m of Array.isArray(list) ? list : [])
-        if (m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string') history.push({ role: m.role, content: m.content });
+    closeAfterReply(cb) {
+      if (!isOpenFlag) return cb();
+      pendingClose = { cb, t: performance.now(), sawAudio: false, quietSince: 0 };
+    },
+    debugSay(text) { conn?.sendJson({ type: 'InjectUserMessage', content: String(text) }); },
+    getHistories: () => histories,
+    setHistories(obj) {
+      for (const k of Object.keys(histories)) delete histories[k];
+      for (const [id, list] of Object.entries(obj && typeof obj === 'object' ? obj : {})) {
+        if (!Array.isArray(list)) continue;
+        histories[id] = list
+          .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+          .map((m) => ({ role: m.role, content: m.content }));
+      }
+      history = histories[npc.id] ||= [];
       setBubble(you, '');
       setBubble(marco, '');
     },

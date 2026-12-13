@@ -24,6 +24,9 @@ export function buildWorld(scene, seed) {
   info.streetLamps = placed.streetLamps;
   info.seaDir = layout.seaDir;
   info.stalls ||= [];
+  info.npcSpots ||= {};
+  info.npcSpots.marco = { pos: info.marcoPos, yaw: 0 };
+  info.npcSpots.rosa = { pos: info.rosaPos, yaw: Math.PI / 2 };
 
   const statMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
   const fadeMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 });
@@ -77,6 +80,18 @@ export function buildWorld(scene, seed) {
   sign.position.set(info.sign.x, info.sign.y, info.sign.z);
   root.add(sign);
 
+  // "Hotel Sole" sign over the hotel door
+  let hotelSignMat = null;
+  if (info.hotel) {
+    hotelSignMat = new THREE.MeshStandardMaterial({
+      map: makeSignTexture('Hotel Sole'), transparent: true, alphaTest: 0.5, roughness: 0.6, emissive: '#ffcc66', emissiveIntensity: 0,
+    });
+    const hs = new THREE.Mesh(new THREE.PlaneGeometry(info.hotel.sign.w, info.hotel.sign.h), hotelSignMat);
+    hs.position.copy(info.hotel.sign.pos);
+    hs.rotation.y = info.hotel.sign.yaw;
+    root.add(hs);
+  }
+
   const counts = {
     stat: sets.stat.count, fade: sets.fade.count, glow: sets.glow.count + sets.glowFade.count,
     lamps: placed.streetLamps.length, windows: sets.winGlow.count, tiles: statMesh.children.length,
@@ -99,7 +114,7 @@ export function buildWorld(scene, seed) {
     info,
     layout,
     water,
-    mats: { glow: glowMat, glowFade: glowFadeMat, lamp: lampMat, win: winMat, sign: signMat, water: waterMat },
+    mats: { glow: glowMat, glowFade: glowFadeMat, lamp: lampMat, win: winMat, sign: signMat, hotelSign: hotelSignMat, water: waterMat },
     fadeGroup: {
       meshes: [fadeMesh, glowFadeMesh, sign],
       mats: [fadeMat, glowFadeMat],

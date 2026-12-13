@@ -1,6 +1,6 @@
 // In-game HUD: time of day (milestone 3), coins, hunger and tiredness (milestone 4).
 import './hud.css';
-import { clockText, LOW, tiredFactor } from '../game/state.js';
+import { clockText, LOW } from '../game/state.js';
 
 const SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><g stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></g></svg>';
 const MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>';
@@ -22,6 +22,11 @@ export function createHud(root) {
     </div>
     <div class="hud-hints" aria-live="polite"></div>`;
   root.appendChild(el);
+  const toasts = document.createElement('div');
+  toasts.className = 'hud-toasts';
+  const floats = document.createElement('div');
+  floats.className = 'hud-floats';
+  root.append(toasts, floats);
   const icon = el.querySelector('.hud-icon');
   const time = el.querySelector('.hud-time');
   const day = el.querySelector('.hud-day');
@@ -34,7 +39,7 @@ export function createHud(root) {
 
   return {
     el,
-    show(v) { el.hidden = !v; },
+    show(v) { el.hidden = !v; toasts.hidden = !v; floats.hidden = !v; },
     update(state, night) {
       time.textContent = clockText(state);
       day.textContent = `Day ${state.day}`;
@@ -46,14 +51,31 @@ export function createHud(root) {
       }
       hungerF.style.width = `${state.hunger}%`;
       tiredF.style.width = `${state.tiredness}%`;
-      const hungry = state.hunger < LOW, tired = state.tiredness < LOW;
-      hungerM.classList.toggle('low', hungry);
-      tiredM.classList.toggle('low', tired);
-      const list = [];
-      if (hungry) list.push(state.hunger <= 0 ? '<b>Ho fame!</b> You are starving. Buy something to eat.' : '<b>Ho fame…</b> You are getting hungry. Buy something to eat.');
-      if (tired) list.push(tiredFactor(state) > 0.8 ? '<b>Sono stanchissimo…</b> You are exhausted. Find a place to sleep.' : '<b>Sono stanco…</b> You are tired. Find a place to sleep.');
-      const html = list.map((h) => `<div class="hud-hint">${h}</div>`).join('');
+      hungerM.classList.toggle('low', state.hunger < LOW);
+      tiredM.classList.toggle('low', state.tiredness < LOW);
+    },
+    // Contextual hints: [{ html, kind: 'do' | 'need' | 'say' }] (see src/game/hints.js)
+    setHints(list) {
+      const html = list.map((h) => `<div class="hud-hint hint-${h.kind || 'do'}">${h.html}</div>`).join('');
       if (html !== lastHints) { hints.innerHTML = html; lastHints = html; }
+    },
+    toast(html, ms = 2600) {
+      const t = document.createElement('div');
+      t.className = 'hud-toast';
+      t.innerHTML = html;
+      toasts.appendChild(t);
+      while (toasts.children.length > 3) toasts.firstChild.remove();
+      setTimeout(() => t.classList.add('out'), ms);
+      setTimeout(() => t.remove(), ms + 500);
+    },
+    // Small rising label at a screen position (e.g. "+1" coin over the player's head).
+    float(x, y, text) {
+      const f = document.createElement('div');
+      f.className = 'hud-float';
+      f.textContent = text;
+      f.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+      floats.appendChild(f);
+      setTimeout(() => f.remove(), 1100);
     },
   };
 }

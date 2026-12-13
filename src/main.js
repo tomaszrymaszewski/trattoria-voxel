@@ -11,9 +11,13 @@ import { S, cellX, cellZ, gidx, GW, GD } from './world/voxels.js';
 import { createMenus } from './ui/menu.js';
 import { getProfile, setProfile } from './game/session.js';
 import { loadSave, writeSave, clearSave } from './game/save.js';
-import { createState, resetState, restoreState, serializeState, tickState, tiredFactor } from './game/state.js';
+import { createState, resetState, restoreState, serializeState, tickState, tiredFactor, addCoins, eat, sleepUntilMorning, hostRoll, clockText } from './game/state.js';
 import { createDayNight, createLampPool } from './world/daynight.js';
 import { createHud } from './ui/hud.js';
+import { createVillager, LOOKS } from './world/villagers.js';
+import { createWork, STOP_HUNGER } from './game/work.js';
+import { computeHints } from './game/hints.js';
+import { NPCS, HOTEL_NAME, HOTEL_PRICE, INTERRUPTS, WORK_PAY_PER_HOUR } from '../shared/npcs.js';
 
 // ---- renderer / scene ------------------------------------------------------------------
 const app = document.getElementById('app');
@@ -58,6 +62,7 @@ let dirty = false;
 // ---- world (rebuilt when the seed changes) ---------------------------------------------------
 let world = null, grid = null, info = null, fadeGroup = null;
 let marco = null;
+let npcs = []; // { id, name, def, obj: { group, update, headWorld }, range }
 let pointLights = [], candleLight = null;
 let dayNight = null;
 const interior = { level: 1 };
@@ -77,7 +82,8 @@ function loadWorld(newSeed) {
     world.dispose();
     pointLights.forEach((l) => scene.remove(l));
     scene.remove(candleLight);
-    if (marco) { scene.remove(marco.group); disposeObject(marco.group); }
+    for (const n of npcs) { scene.remove(n.obj.group); disposeObject(n.obj.group); }
+    npcs = [];
   }
   seed = newSeed;
   console.log(`[trattoria] seed ${seed}  (use ?seed=${seed} to revisit)`);
@@ -99,7 +105,14 @@ function loadWorld(newSeed) {
 
   spawn.set(info.doorCenter.x, 0, info.doorCenter.z + 2.2);
   center.set(info.doorCenter.x, 0, info.doorCenter.z + 2);
-  marco = createMarco(scene, info.marcoPos);
+  // townspeople (Marco keeps his own model); spots come from the seeded town layout
+  for (const [id, spot] of Object.entries(info.npcSpots)) {
+    const def = NPCS[id];
+    if (!def) continue;
+    const obj = id === 'marco' ? createMarco(scene, spot.pos) : createVillager(scene, LOOKS[id] || {}, spot.pos, spot.yaw, { ghost: id !== 'rosa' }); // Rosa is indoors
+    npcs.push({ id, name: def.name, def, obj, range: id === 'marco' ? 2.5 : 2.4 });
+  }
+  marco = npcs.find((n) => n.id === 'marco').obj;
   placePlayer(spawn.x, spawn.z);
   seedLabel.textContent = `seed ${seed}`;
 }
@@ -110,9 +123,23 @@ function placePlayer(x, z) {
 }
 
 // ---- UI -------------------------------------------------------------------------------
+const work = createWork(state);
+let interrupt = null; // the INTERRUPTS entry of the current work interruption, if any
 const conv = createConversation({
   uiRoot: ui,
   getProfile,
+  getContext: (id) => ({
+    coins: state.coins,
+    hour: state.hour,
+    hasJob: state.jobOffered,
+    canHost: canHost(id),
+    interrupt: interrupt && interrupt.npc === id ? interrupt.id : null,
+  }),
+  onFunction: handleFunction,
+  onAssistantText(id, text) {
+    // safety net: if Marco offers the job without calling offer_job, still count it
+    if (id === 'marco' && !state.jobOffered && /lavare (i )?piatti|lavapiatti|lavi i piatti/i.test(text)) giveJob();
+  },
   onHistory: () => { dirty = true; },
 });
 const prompt = document.createElement('div');
@@ -120,6 +147,115 @@ prompt.className = 'talk-prompt';
 prompt.innerHTML = '<kbd>E</kbd> to talk';
 ui.appendChild(prompt);
 const hud = createHud(ui);
+const goal = document.createElement('div');
+goal.className = 'goal-marker';
+goal.hidden = true;
+goal.innerHTML = '<span class="gm-label"></span><span class="gm-pin"></span>';
+ui.appendChild(goal);
+const goalLabel = goal.querySelector('.gm-label');
+const fadeEl = document.createElement('div');
+fadeEl.className = 'sleep-fade';
+fadeEl.innerHTML = '<div class="sf-text"><div class="sf-title"></div><div class="sf-sub"></div></div>';
+ui.appendChild(fadeEl);
+
+// ---- milestone 5/6 actions: job, food, sleep --------------------------------------------
+const canHost = (id) => (NPCS[id]?.hostChance || 0) > hostRoll(seed, id, state.day);
+
+function giveJob() {
+  if (state.jobOffered) return;
+  state.jobOffered = true;
+  dirty = true;
+  hud.toast(`<b>New job: dishwasher!</b> ${WORK_PAY_PER_HOUR} coins per hour at the kitchen sink`, 3500);
+}
+
+function handleFunction(npcId, name, args) {
+  const npc = NPCS[npcId];
+  if (name === 'offer_job' && npcId === 'marco') {
+    giveJob();
+    return 'Done: the player now has the dishwashing job. Tell them to go to the sink in the kitchen when they want to work.';
+  }
+  if (name === 'sell_food' && npc.menu) {
+    const want = String(args.item || '').toLowerCase();
+    const item = npc.menu.find((m) => m.id === want) || npc.menu.find((m) => m.it.includes(want));
+    if (!item) return `Error: unknown item "${want}". Ask the player again which item they want.`;
+    if (state.coins < item.price)
+      return `NOT PAID: the player has only ${state.coins} coins and ${item.it} costs ${item.price}. Do not give the food; say so kindly.`;
+    addCoins(state, -item.price);
+    eat(state, item.hunger);
+    dirty = true;
+    hud.toast(`Bought <b>${item.it}</b> · −${item.price} coins · hunger +${item.hunger}`);
+    return `PAID: the player paid ${item.price} coins and now has ${state.coins}. Give them ${item.it}.`;
+  }
+  if (name === 'book_room' && npc.hotel) {
+    if (state.coins < HOTEL_PRICE)
+      return `NOT PAID: the player has only ${state.coins} coins and a room costs ${HOTEL_PRICE}. Refuse politely: no room.`;
+    addCoins(state, -HOTEL_PRICE);
+    dirty = true;
+    hud.toast(`Room at the ${HOTEL_NAME} · −${HOTEL_PRICE} coins`);
+    conv.closeAfterReply(() => goToSleep(`A room at the ${HOTEL_NAME}.`));
+    return `PAID: the player paid ${HOTEL_PRICE} coins (now ${state.coins}). Give them the key and say goodnight.`;
+  }
+  if (name === 'offer_bed') {
+    if (!canHost(npcId)) return 'Error: you do not want guests tonight. Refuse politely.';
+    hud.toast(`<b>${npc.name}</b> lets you sleep at their house tonight`);
+    conv.closeAfterReply(() => goToSleep(`A bed at ${npc.name}'s house. Grazie, ${npc.name}!`));
+    return 'OK: the player will sleep at your house tonight. Say goodnight warmly.';
+  }
+  return `Error: ${name} is not available here.`;
+}
+
+let sleeping = false;
+function goToSleep(where) {
+  if (sleeping) return;
+  sleeping = true;
+  if (state.working) work.stop();
+  keys.clear();
+  const title = fadeEl.querySelector('.sf-title'), sub = fadeEl.querySelector('.sf-sub'), text = fadeEl.querySelector('.sf-text');
+  title.textContent = 'Buonanotte…';
+  sub.textContent = where;
+  fadeEl.classList.add('on');
+  setTimeout(() => text.classList.add('on'), 700);
+  setTimeout(() => {
+    sleepUntilMorning(state);
+    dirty = true;
+    saveNow();
+    text.classList.remove('on');
+    setTimeout(() => {
+      title.textContent = 'Buongiorno!';
+      sub.textContent = `Day ${state.day} · ${clockText(state)} · you feel rested (but a bit hungry)`;
+      text.classList.add('on');
+    }, 600);
+  }, 2600);
+  setTimeout(() => { text.classList.remove('on'); fadeEl.classList.remove('on'); }, 5600);
+  setTimeout(() => { sleeping = false; }, 6400);
+}
+
+// Dishwashing: E at the sink starts a shift, E (or walking away) ends it.
+function startWork() {
+  work.start(seed);
+  placePlayer(info.sink.stand.x, info.sink.stand.z);
+  player.group.rotation.y = Math.PI; // face the sink
+  dirty = true;
+  hud.toast('<b>Al lavoro!</b> Time runs faster while you wash dishes.');
+}
+function stopWork(why) {
+  if (!state.working) return;
+  work.stop();
+  dirty = true;
+  if (why === 'hungry') hud.toast('<b>Ho fame!</b> You are too hungry to keep working. Go and buy food.', 3800);
+  else if (why === 'tired') hud.toast('<b>Sono stanchissimo!</b> You are too tired to keep working. Find a bed.', 3800);
+  else hud.toast(`Shift over · ${state.coins} coins`);
+}
+
+function interact() {
+  if (conv.isOpen() || sleeping) return;
+  if (state.working) return stopWork();
+  if (nearSink && state.jobOffered) {
+    if (state.hunger < STOP_HUNGER) return hud.toast('<b>Ho fame!</b> Eat something before you work.');
+    return startWork();
+  }
+  if (nearNpc) conv.open({ id: nearNpc.id, name: nearNpc.name });
+}
 const seedLabel = document.createElement('div');
 seedLabel.className = 'seed-label';
 ui.appendChild(seedLabel);
@@ -135,6 +271,8 @@ function resumable() {
 function showTitle() {
   mode = 'title';
   hud.show(false);
+  goal.hidden = true;
+  if (state.working) work.stop();
   conv.close();
   keys.clear();
   const sv = resumable();
@@ -152,7 +290,7 @@ function saveNow() {
   writeSave({
     ...serializeState(state),
     player: { x: p.x, z: p.z },
-    conversations: { marco: conv.getHistory() },
+    conversations: conv.getHistories(),
   });
   dirty = false;
 }
@@ -174,7 +312,7 @@ function startNewGame() {
   const next = urlSeedParam !== null ? seedFromUrl() : Math.floor(Math.random() * 1e9) >>> 0;
   if (next !== seed || !world) loadWorld(next);
   resetState(state, seed);
-  conv.setHistory([]);
+  conv.setHistories({});
   placePlayer(spawn.x, spawn.z);
   clearSave();
   dirty = true;
@@ -185,7 +323,7 @@ function startNewGame() {
 function continueGame(sv) {
   restoreState(state, sv);
   state.seed = seed;
-  conv.setHistory(sv.conversations?.marco);
+  conv.setHistories(sv.conversations);
   const x = sv.player?.x, z = sv.player?.z;
   if (Number.isFinite(x) && Number.isFinite(z) && walkable(x, z)) placePlayer(x, z);
   else placePlayer(spawn.x, spawn.z);
@@ -194,6 +332,8 @@ function continueGame(sv) {
 
 function pauseGame() {
   mode = 'paused';
+  goal.hidden = true;
+  prompt.classList.remove('visible');
   hud.show(false);
   keys.clear();
   saveNow();
@@ -227,10 +367,10 @@ const menus = createMenus({
 // ---- input ----------------------------------------------------------------------------
 const keys = new Set();
 const typing = (e) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
-let nearMarco = false;
+let nearNpc = null, nearSink = false;
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !e.repeat) {
-    if (mode === 'playing' && !conv.isOpen()) pauseGame(); // while talking, Esc only leaves the conversation
+    if (mode === 'playing' && !conv.isOpen() && !sleeping) pauseGame(); // while talking, Esc only leaves the conversation
     else if (menus.current() === 'settings') menus.showSettingsBack();
     else if (mode === 'paused') resumeGame();
     return;
@@ -238,7 +378,7 @@ window.addEventListener('keydown', (e) => {
   if (mode !== 'playing' || typing(e)) return;
   if (e.code === 'Space') return; // reserved for the voice module (push-to-talk)
   keys.add(e.code);
-  if (e.code === 'KeyE' && !e.repeat && nearMarco && !conv.isOpen()) conv.open();
+  if (e.code === 'KeyE' && !e.repeat) interact();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -299,6 +439,47 @@ function projectToScreen(p) {
 
 const isInside = (p) => p.x > info.bounds.minX && p.x < info.bounds.maxX && p.z > info.bounds.minZ && p.z < info.bounds.maxZ;
 
+// Goal marker: points at what the player should do next (sink / food / bed / Marco).
+const goalV = new THREE.Vector3();
+function currentGoal() {
+  const pp = player.group.position;
+  const spot = (id) => npcs.find((n) => n.id === id)?.obj.group.position;
+  if (state.jobOffered && !state.everWorked) return [info.sink.stand, 'Lavandino · sink'];
+  if (state.tiredness < 30) {
+    const hotel = spot('sofia');
+    if (hotel) return [hotel, HOTEL_NAME];
+  }
+  if (state.hunger < 30 && state.coins > 0) {
+    let bestN = null, bd = 1e9;
+    for (const n of npcs) if (n.def.menu) { const d = n.obj.group.position.distanceTo(pp); if (d < bd) { bd = d; bestN = n; } }
+    if (bestN) return [bestN.obj.group.position, `Cibo · ${bestN.name}`];
+  }
+  if (state.hunger < 30 && state.jobOffered) return [info.sink.stand, 'Lavoro · work'];
+  if (!state.jobOffered) return [spot('marco'), 'Marco'];
+  return null;
+}
+function updateGoal(active) {
+  const g = active ? currentGoal() : null;
+  const pp = player.group.position;
+  if (!g || !g[0] || g[0].distanceTo(pp) < 3) { goal.hidden = true; return; }
+  goal.hidden = false;
+  goalV.copy(g[0]); goalV.y += 2.6;
+  const p = projectToScreen(goalV);
+  const m = 40, w = window.innerWidth, h = window.innerHeight;
+  let x = p.x, y = p.y;
+  if (!p.onScreen) {
+    // clamp to the screen edge in the goal's direction
+    const behind = headV.z > 1;
+    let dx = x - w / 2, dy = y - h / 2;
+    if (behind) { dx = -dx; dy = -dy; }
+    const k = Math.min((w / 2 - m) / Math.abs(dx || 1e-6), (h / 2 - m) / Math.abs(dy || 1e-6));
+    x = w / 2 + dx * k; y = h / 2 + dy * k;
+  }
+  const label = `${g[1]} · ${Math.round(g[0].distanceTo(pp))} m`;
+  if (goalLabel.textContent !== label) goalLabel.textContent = label;
+  goal.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+}
+
 // ---- boot -----------------------------------------------------------------------------
 loadWorld(seed);
 showTitle();
@@ -307,6 +488,7 @@ showTitle();
 const clock = new THREE.Clock();
 let t = 0, saveTimer = 0;
 let tired = 0; // smoothed 0..1 tiredness effect
+let wasOpen = false;
 const focus = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -316,18 +498,46 @@ renderer.setAnimationLoop(() => {
   const speaking = open && conv.isSpeaking();
   const pp = player.group.position;
 
-  if (playing) {
-    tickState(state, dt);
+  const talkNpc = open ? npcs.find((n) => n.id === conv.current()?.id) : null;
+  if (wasOpen && !open) interrupt = null; // conversation ended
+  wasOpen = open;
+  if (playing && !sleeping) {
+    // work: sped-up clock, pay, seeded interruptions
+    const w = work.tick(dt, open);
+    tickState(state, w.gameDt);
+    if (w.coins) {
+      const h = projectToScreen(headV.set(pp.x, pp.y + 2.1, pp.z).clone());
+      hud.float(h.x, h.y, `+${w.coins}`);
+    }
+    if (w.stop) stopWork(w.stop);
+    else if (w.interrupt && !open) {
+      const who = npcs.find((n) => n.id === w.interrupt.npc);
+      if (who) { interrupt = w.interrupt; conv.open({ id: who.id, name: who.name }, { forced: true }); }
+    }
+    if (state.working && !conv.isOpen() && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => keys.has(k))) stopWork();
     tired += (tiredFactor(state) - tired) * (1 - Math.exp(-2 * dt));
-    player.update(dt, keys, open, grid, 1 - 0.3 * tired); // up to 30% slower when exhausted
-    if (open) player.faceTowards(marco.group.position, dt);
+    const scrub = state.working && !open;
+    player.update(dt, keys, open || state.working, grid, 1 - 0.3 * tired, scrub); // up to 30% slower when exhausted
+    if (talkNpc) player.faceTowards(talkNpc.obj.group.position, dt);
+    else if (state.working) player.faceTowards(info.sink.pos, dt);
     saveTimer += dt;
     if (saveTimer > 10) { saveTimer = 0; saveNow(); }
+  } else if (playing) {
+    player.update(dt, keys, true, grid);
   }
   const inside = mode !== 'title' && isInside(pp);
   updateFade(dt, inside);
-  marco.update(dt, t, pp, open, speaking);
-  nearMarco = playing && pp.distanceTo(marco.group.position) < 2.5;
+  // NPCs: animate the ones near the camera focus; find the one the player can talk to
+  nearNpc = null;
+  let best = 1e9;
+  for (const n of npcs) {
+    const d = n.obj.group.position.distanceTo(pp);
+    const isTalking = talkNpc === n;
+    if (d < 45 || isTalking || mode === 'title') n.obj.update(dt, t, pp, isTalking, isTalking && speaking);
+    if (playing && !open && !state.working && d < n.range && d < best) { best = d; nearNpc = n; }
+  }
+  nearSink = playing && !open && !state.working && pp.distanceTo(info.sink.stand) < 1.2;
+  if (nearSink && state.jobOffered) nearNpc = null; // the sink wins over Rosa next to it
 
   if (window.__trattoria?.overview) { /* camera positioned by a test script */ }
   else if (mode === 'title') cam.orbit(t, center);
@@ -337,19 +547,34 @@ renderer.setAnimationLoop(() => {
   sunDir.copy(dayNight.update(hour));
   updateShadowCamera(focus);
   lampPool.update(dt, focus);
-  if (mode !== 'title') hud.update(state, dayNight.isNight());
+  if (mode !== 'title') {
+    hud.update(state, dayNight.isNight());
+    hud.setHints(mode === 'playing' && !sleeping ? computeHints({
+      state, talkingTo: talkNpc?.id, forced: conv.isForced(), working: state.working, nearSink, nearNpc,
+      talkedToMarco: (conv.getHistories().marco || []).length > 0,
+    }) : []);
+  }
 
   // lamp + candle flicker (brighter at night)
   const lv = interior.level;
   pointLights.forEach((l, n) => (l.intensity = lv * (4.5 + Math.sin(t * 7 + n * 2.1) * 0.12 + Math.sin(t * 13.3 + n) * 0.08)));
   candleLight.intensity = lv * (1.4 + Math.sin(t * 17) * 0.18 + Math.sin(t * 23.7) * 0.12);
 
-  // anchor subtitles + prompt above Marco's head
-  const s = projectToScreen(marco.headWorld());
-  conv.setAnchor(s.x, s.y, s.onScreen);
-  const showPrompt = nearMarco && !open && s.onScreen;
+  // anchor subtitles above the speaking NPC; "E to …" prompt above the NPC or the sink
+  if (talkNpc) {
+    const s = projectToScreen(talkNpc.obj.headWorld());
+    conv.setAnchor(s.x, s.y, s.onScreen);
+  }
+  const promptAt = nearSink && state.jobOffered ? info.sink.pos : nearNpc ? nearNpc.obj.headWorld() : null;
+  const ps = promptAt ? projectToScreen(promptAt) : null;
+  const showPrompt = !!ps?.onScreen && !sleeping;
   prompt.classList.toggle('visible', showPrompt);
-  if (showPrompt) prompt.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`;
+  if (showPrompt) {
+    const html = nearSink && state.jobOffered ? '<kbd>E</kbd> wash dishes' : `<kbd>E</kbd> talk to ${nearNpc.name}`;
+    if (prompt.innerHTML !== html) prompt.innerHTML = html;
+    prompt.style.transform = `translate(${ps.x}px, ${ps.y}px) translate(-50%, -100%)`;
+  }
+  updateGoal(playing && !open && !state.working && !sleeping);
 
   fx.setTired(mode === 'playing' || mode === 'paused' ? tired : 0);
   fx.render();
@@ -360,6 +585,10 @@ window.__trattoria = {
   get seed() { return seed; },
   get world() { return world; },
   get marco() { return marco; },
+  get npcs() { return npcs; },
+  get info() { return info; },
+  say: (text) => conv.debugSay(text), // debug: send typed text as the player's turn
+  work, handleFunction, goToSleep, startWork, stopWork, INTERRUPTS,
   get mode() { return mode; },
   get dayNight() { return dayNight; },
   player, conv, state, scene, renderer, menus, cam, fx,

@@ -11,8 +11,15 @@ export const LOW = 30; // below this the HUD warns and tiredness starts to slow 
 
 const clamp = (v, a = 0, b = 100) => Math.min(b, Math.max(a, v));
 
+export const WAKE_HOUR = 7;
+export const SLEEP_HUNGER_COST = 12; // a night's sleep makes you a bit hungry
+
 export function createState() {
-  return { seed: 0, day: 1, hour: START_HOUR, coins: 0, hunger: 100, tiredness: 100, working: false };
+  return {
+    seed: 0, day: 1, hour: START_HOUR, coins: 0, hunger: 100, tiredness: 100, working: false,
+    // milestone 5: the job
+    jobOffered: false, everWorked: false, workSessions: 0, plates: 0,
+  };
 }
 
 export function resetState(s, seed) {
@@ -32,6 +39,22 @@ export const addCoins = (s, n) => { s.coins = Math.max(0, Math.round(s.coins + n
 export const eat = (s, amount) => { s.hunger = clamp(s.hunger + amount); };
 export const rest = (s, amount) => { s.tiredness = clamp(s.tiredness + amount); };
 
+// Sleep until the next WAKE_HOUR: tiredness full, hunger a bit lower.
+export function sleepUntilMorning(s) {
+  if (s.hour >= WAKE_HOUR) s.day += 1;
+  s.hour = WAKE_HOUR;
+  s.tiredness = 100;
+  s.hunger = clamp(s.hunger - SLEEP_HUNGER_COST);
+}
+
+// Seeded 0..1 roll per (world seed, NPC, day): decides whether that NPC will host the player tonight.
+export function hostRoll(seed, npcId, day) {
+  let h = (seed ^ 0x9e3779b9) >>> 0;
+  for (const ch of `${npcId}:${day}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d) >>> 0; h ^= h >>> 12;
+  return (h >>> 0) / 4294967296;
+}
+
 export const clockText = (s) => {
   const h = Math.floor(s.hour), m = Math.floor((s.hour - h) * 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -41,7 +64,10 @@ export const clockText = (s) => {
 export const tiredFactor = (s) => clamp((LOW - s.tiredness) / LOW, 0, 1);
 
 export function serializeState(s) {
-  return { seed: s.seed, day: s.day, hour: s.hour, coins: s.coins, hunger: s.hunger, tiredness: s.tiredness };
+  return {
+    seed: s.seed, day: s.day, hour: s.hour, coins: s.coins, hunger: s.hunger, tiredness: s.tiredness,
+    jobOffered: s.jobOffered, everWorked: s.everWorked, workSessions: s.workSessions, plates: s.plates,
+  };
 }
 export function restoreState(s, d) {
   const num = (v, def) => (Number.isFinite(v) ? v : def);
@@ -51,4 +77,9 @@ export function restoreState(s, d) {
   s.coins = Math.max(0, Math.floor(num(d.coins, 0)));
   s.hunger = clamp(num(d.hunger, 100));
   s.tiredness = clamp(num(d.tiredness, 100));
+  s.jobOffered = d.jobOffered === true;
+  s.everWorked = d.everWorked === true;
+  s.workSessions = Math.max(0, Math.floor(num(d.workSessions, 0)));
+  s.plates = Math.max(0, Math.floor(num(d.plates, 0)));
+  s.working = false;
 }

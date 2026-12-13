@@ -19,6 +19,7 @@ export function createState() {
     seed: 0, day: 1, hour: START_HOUR, coins: 0, hunger: 100, tiredness: 100, working: false,
     // milestone 5: the job
     jobOffered: false, everWorked: false, workSessions: 0, plates: 0,
+    quests: {}, // id -> { s: 'active' | 'ready' | 'done', n: progress, seen: [visited place keys] }
   };
 }
 
@@ -67,6 +68,7 @@ export function serializeState(s) {
   return {
     seed: s.seed, day: s.day, hour: s.hour, coins: s.coins, hunger: s.hunger, tiredness: s.tiredness,
     jobOffered: s.jobOffered, everWorked: s.everWorked, workSessions: s.workSessions, plates: s.plates,
+    quests: s.quests,
   };
 }
 export function restoreState(s, d) {
@@ -81,5 +83,8 @@ export function restoreState(s, d) {
   s.everWorked = d.everWorked === true;
   s.workSessions = Math.max(0, Math.floor(num(d.workSessions, 0)));
   s.plates = Math.max(0, Math.floor(num(d.plates, 0)));
+  s.quests = {};
+  for (const [id, q] of Object.entries(d.quests && typeof d.quests === 'object' ? d.quests : {}))
+    if (q && ['active', 'ready', 'done'].includes(q.s)) s.quests[id] = { s: q.s, n: Math.max(0, Math.floor(num(q.n, 0))), seen: Array.isArray(q.seen) ? q.seen.slice(0, 20).map(String) : [] };
   s.working = false;
 }

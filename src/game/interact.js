@@ -2,7 +2,7 @@
 // bench (rest), admire a viewpoint, ring the church bell, fish from the pier, pick grapes in the
 // vineyards, look at the boats, pet the cats.
 //
-//   createInteractions({ state, hud, player, life, info, rng, markDirty }) -> {
+//   createInteractions({ state, hud, player, life, info, quests, rng, markDirty }) -> {
 //     nearest(playerPos) -> { kind, label, at, ... } | null
 //     use(thing), update(dt, moveKey), busy()
 //   }
@@ -12,9 +12,10 @@ import { eat, rest, REAL_SECONDS_PER_GAME_HOUR } from './state.js';
 const LABELS = {
   fountain: 'drink water', bench: 'sit down', view: 'look at the view', bell: 'ring the bell',
   fish: 'fish', vines: 'pick grapes', harbour: 'look at the boats', cat: 'pet the cat',
+  lemons: 'pick a lemon', ring: 'pick up the ring', lostcat: 'pick up Briciola',
 };
-const RANGE = { cat: 1.4, bench: 1.3, fountain: 1.8, bell: 1.8 };
-const COOLDOWN = { fountain: 20, view: 8, bell: 6, fish: 3, vines: 90, harbour: 8, cat: 4, bench: 1 };
+const RANGE = { cat: 1.4, lostcat: 1.4, ring: 1.3, lemons: 1.8, bench: 1.3, fountain: 1.8, bell: 1.8 };
+const COOLDOWN = { fountain: 20, view: 8, bell: 6, fish: 3, vines: 90, lemons: 90, harbour: 8, cat: 4, bench: 1 };
 const BENCH_REST_PER_HOUR = 8;
 
 const SAY = {
@@ -23,6 +24,7 @@ const SAY = {
   bell: ['<b>la campana</b> · the bell. <i>Din don, din don!</i>', '<b>la chiesa</b> · the church · <b>suonare</b> · to ring'],
   harbour: ['<b>la barca</b> · the boat · <b>il porto</b> · the harbour', '<b>il pescatore</b> · the fisherman · <b>le onde</b> · the waves'],
   vines: ['<b>l\'uva</b> · grapes. <i>Che dolce!</i> (+ hunger)', '<b>la vigna</b> · the vineyard · <b>il vino</b> · wine'],
+  lemons: ['<b>il limone</b> · lemon. <i>Che aspro!</i> So sour! (+ a little hunger)', '<b>il limoncello</b> is made from these lemons · <b>il giardino</b> · garden'],
   cat: ['<b>il gatto</b> · the cat. <i>Miao!</i>', '<i>Fa le fusa</i> · it purrs. <b>Che carino!</b> · How cute!', '<b>la gatta</b> · the (female) cat. <i>Ciao, micio!</i>'],
 };
 
@@ -42,7 +44,8 @@ export function createInteractions(env) {
       th = { kind, src, pos, label: LABELS[kind], at: new THREE.Vector3() };
       things.set(src, th);
     }
-    th.at.set(pos.x, pos.y + (kind === 'cat' ? 0.8 : 1.6), pos.z);
+    th.kind = kind; th.label = LABELS[kind];
+    th.at.set(pos.x, pos.y + (kind === 'cat' || kind === 'lostcat' || kind === 'ring' ? 0.8 : 1.6), pos.z);
     return th;
   }
 
@@ -55,28 +58,46 @@ export function createInteractions(env) {
       if (d < (RANGE[p.kind] || 2.2) && d < bd && Math.abs(p.pos.y - pp.y) < 2) { bd = d; best = thingFor(p, p.kind, p.pos); }
     }
     for (const c of env.life?.cats || []) {
+      if (!c.group.visible) continue;
       const d = Math.hypot(c.pos.x - pp.x, c.pos.z - pp.z);
-      if (d < RANGE.cat && d < bd) { bd = d; best = thingFor(c, 'cat', c.pos); }
+      const kind = c.quest === 'gatto' && state.quests.gatto?.s === 'active' ? 'lostcat' : 'cat';
+      if (d < RANGE.cat && d < bd) { bd = d; best = thingFor(c, kind, c.pos); }
+    }
+    for (const r of env.quests?.things() || []) {
+      const d = Math.hypot(r.pos.x - pp.x, r.pos.z - pp.z);
+      if (d < RANGE.ring && d < bd) { bd = d; best = thingFor(r.src, r.kind, r.pos); }
     }
     return best;
   }
 
   function use(th) {
     if ((cool.get(th.src) || 0) > now) {
-      if (th.kind === 'vines') hud.toast('No ripe grapes left here. <i>Più tardi</i> · later.');
+      if (th.kind === 'vines') hud.toast('No ripe grapes left here. <i>Più tardi</i> · later. Try another vineyard.');
+      if (th.kind === 'lemons') hud.toast('No ripe lemons left on this tree. Try another one.');
       return;
     }
     cool.set(th.src, now + (COOLDOWN[th.kind] || 5));
     const look = th.src.look || th.pos;
+    const quest = th.kind === 'fish' ? null : env.quests?.event(th.kind, th.src.pos ? th.src : th);
+    const withQuest = (html) => (quest ? `${html}<br>${quest}` : html);
     switch (th.kind) {
       case 'fountain': rest(state, 4); hud.toast(line('fountain')); break;
-      case 'vines': eat(state, 5); hud.toast(line('vines')); break;
-      case 'bell': ringBell(); hud.toast(line('bell')); break;
+      // picked for a quest: kept, not eaten
+      case 'vines': if (!quest) eat(state, 5); hud.toast(quest ? `<b>l'uva</b> · grapes<br>${quest}` : line('vines'), 3600); break;
+      case 'lemons': if (!quest) eat(state, 2); hud.toast(quest ? `<b>il limone</b> · lemon<br>${quest}` : line('lemons'), 3600); break;
+      case 'bell': ringBell(); hud.toast(withQuest(line('bell')), 3600); break;
+      case 'ring': if (quest) hud.toast(quest, 4200); break;
+      case 'lostcat': if (quest) { hud.toast(quest, 4600); th.src.group.visible = false; } break;
       case 'cat': th.src.petT = 2.5; hud.toast(line('cat')); break;
-      case 'view': case 'harbour': hud.toast(line(th.kind), 3600); break;
+      case 'view': case 'harbour': hud.toast(withQuest(line(th.kind)), 3600); break;
       case 'bench':
         sitting = th;
-        player.group.position.set(th.pos.x, player.group.position.y, th.pos.z);
+        if (th.src.seat) {
+          // sit on the right end of the bench, facing away from the backrest
+          player.group.position.copy(th.src.seat).addScaledVector(th.src.along, 0.7);
+          player.group.rotation.y = th.src.yaw;
+          player.setSitting(true);
+        }
         hud.toast('<b>sedersi</b> · to sit down. You rest a little (move to stand up).');
         break;
       case 'fish':
@@ -84,7 +105,7 @@ export function createInteractions(env) {
         hud.toast('<b>pescare</b> · to fish. <i>Aspetta…</i> wait…', 3000);
         break;
     }
-    player.faceAt = look;
+    player.faceAt = th.kind === 'bench' ? null : look;
     markDirty();
   }
 
@@ -92,7 +113,13 @@ export function createInteractions(env) {
     now += dt;
     if (player.faceAt) { player.faceTowards(player.faceAt, dt); if (!sitting && fishing <= 0) player.faceAt = null; }
     if (sitting) {
-      if (moveKey) { sitting = null; player.faceAt = null; return; }
+      if (moveKey) {
+        // stand up in front of the bench
+        player.group.position.set(sitting.pos.x, player.group.position.y, sitting.pos.z);
+        player.setSitting(false);
+        sitting = null; player.faceAt = null;
+        return;
+      }
       rest(state, (BENCH_REST_PER_HOUR * dt) / REAL_SECONDS_PER_GAME_HOUR);
     }
     if (fishing > 0) {
@@ -100,8 +127,9 @@ export function createInteractions(env) {
       if (fishing <= 0) {
         player.faceAt = null;
         if (rng.chance(0.55)) {
-          eat(state, 10);
-          hud.toast(rng.pick(['<b>Hai preso un pesce!</b> · You caught a fish! <b>il pesce</b> (+ hunger)', '<b>Un\'acciuga!</b> · an anchovy, the pride of the Cinque Terre (+ hunger)']), 3600);
+          const quest = env.quests?.event('fish');
+          if (!quest) eat(state, 10); // caught for Luca: kept, not eaten
+          hud.toast(quest ? `<b>Hai preso un pesce!</b> · You caught a fish!<br>${quest}` : rng.pick(['<b>Hai preso un pesce!</b> · You caught a fish! <b>il pesce</b> (+ hunger)', '<b>Un\'acciuga!</b> · an anchovy, the pride of the Cinque Terre (+ hunger)']), 3600);
         } else hud.toast('<i>Niente…</i> nothing. <b>pazienza</b> · patience!');
         markDirty();
       }
@@ -128,5 +156,5 @@ export function createInteractions(env) {
     } catch (e) { console.warn('[bell] audio unavailable', e); }
   }
 
-  return { nearest, use, update, busy: () => !!sitting || fishing > 0, get sitting() { return !!sitting; } };
+  return { nearest, use, update, cooled: (src) => (cool.get(src) || 0) > now, busy: () => !!sitting || fishing > 0, get sitting() { return !!sitting; } };
 }

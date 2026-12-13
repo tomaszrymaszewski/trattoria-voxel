@@ -61,18 +61,27 @@ export function createTownLife({ scene, grid, info, npcs, rng, busy }) {
     const base = rng.pick(catSpots).pos;
     const p = base.clone().add(new THREE.Vector3(rng.range(-2, 2), 0, rng.range(-2, 2)));
     if (!pf.walkable(p.x, p.z)) continue;
+    addCat(p, rng.pick(['#2a2420', '#d8d0c4', '#8a7a6a', '#5a5048']));
+  }
+  // Paolo's lost cat (a quest): ginger with white paws
+  if (info.questSpots?.lostcat) addCat(info.questSpots.lostcat.clone(), '#e8862e', { quest: 'gatto', paws: '#f4f0e8' });
+
+  function addCat(p, color, extra = {}) {
     p.y = groundAt(p.x, p.z);
-    const col = new THREE.MeshLambertMaterial({ color: rng.pick(['#f0a050', '#2a2420', '#d8d0c4', '#8a7a6a', '#c86a2a']) });
+    const col = new THREE.MeshLambertMaterial({ color });
+    const pawCol = extra.paws ? new THREE.MeshLambertMaterial({ color: extra.paws }) : col;
     const g = new THREE.Group();
     const box = (sx, sy, sz, x, y, z) => { const m = new THREE.Mesh(catGeo, col); m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
     box(0.22, 0.2, 0.48, 0, 0.2, 0);
     box(0.2, 0.18, 0.18, 0, 0.32, 0.28);
     box(0.06, 0.07, 0.04, -0.06, 0.44, 0.31); box(0.06, 0.07, 0.04, 0.06, 0.44, 0.31);
     const tail = box(0.05, 0.05, 0.3, 0, 0.32, -0.36);
-    for (const [x, z] of [[-0.07, 0.17], [0.07, 0.17], [-0.07, -0.17], [0.07, -0.17]]) box(0.06, 0.12, 0.06, x, 0.06, z);
+    for (const [x, z] of [[-0.07, 0.17], [0.07, 0.17], [-0.07, -0.17], [0.07, -0.17]]) box(0.06, 0.12, 0.06, x, 0.06, z).material = pawCol;
     g.position.copy(p); g.rotation.y = rng.range(0, 6.28);
     scene.add(g);
-    cats.push({ group: g, tail, pos: g.position, petT: 0 });
+    const cat = { group: g, tail, pos: g.position, petT: 0, ...extra };
+    cats.push(cat);
+    return cat;
   }
 
   function groundAt(x, z) {
@@ -83,7 +92,7 @@ export function createTownLife({ scene, grid, info, npcs, rng, busy }) {
 
   function goTo(a, dest, onArrive) {
     a.target = dest.clone(); a.onArrive = onArrive || null; a.state = 'pathing'; a.path = null;
-    a.sitting = false;
+    a.sitting = false; a.benchPoi = null;
     if (!pathQueue.includes(a)) pathQueue.push(a);
   }
 
@@ -105,7 +114,13 @@ export function createTownLife({ scene, grid, info, npcs, rng, busy }) {
     const spot = poi.pos.clone().add(new THREE.Vector3(rng.range(-1.2, 1.2), 0, rng.range(-1.2, 1.2)));
     goTo(a, SIT_KINDS.has(poi.kind) ? poi.pos : spot, () => {
       if (poi.look) a.facing = Math.atan2(poi.look.x - a.obj.group.position.x, poi.look.z - a.obj.group.position.z);
-      a.sitting = SIT_KINDS.has(poi.kind) && !agents.some((b) => b !== a && b.sitting && b.obj.group.position.distanceTo(poi.pos) < 0.6);
+      a.sitting = SIT_KINDS.has(poi.kind) && !!poi.seat && !agents.some((b) => b !== a && b.sitting && b.benchPoi === poi);
+      if (a.sitting) {
+        // townspeople take the left end of the bench, leaving room for the player
+        a.benchPoi = poi;
+        a.obj.group.position.copy(poi.seat).addScaledVector(poi.along, -0.7);
+        a.facing = poi.yaw;
+      }
       linger(a, a.sitting ? rng.range(15, 40) : rng.range(6, 18));
     });
   }
@@ -156,7 +171,7 @@ export function createTownLife({ scene, grid, info, npcs, rng, busy }) {
   function seatCustomer(a, onEvent) {
     const c = info.chairs[a.chair];
     goTo(a, c.pos, () => {
-      a.facing = c.yaw; a.sitting = true; a.state = 'eating'; a.wait = rng.range(18, 30);
+      a.obj.group.position.copy(c.pos); a.facing = c.yaw; a.sitting = true; a.state = 'eating'; a.wait = rng.range(18, 30);
       onEvent?.('eat', a);
     });
   }
@@ -182,7 +197,7 @@ export function createTownLife({ scene, grid, info, npcs, rng, busy }) {
     }
 
     // approaches: one NPC at a time walks up to the player
-    if (!approach && ctx.playerFree) { approachT -= dt; if (approachT <= 0) { approachT = rng.range(...APPROACH_EVERY); tryApproach(playerPos, hour); } }
+    if (!approach && ctx.playerFree && !api.noApproaches) { approachT -= dt; if (approachT <= 0) { approachT = rng.range(...APPROACH_EVERY); tryApproach(playerPos, hour); } }
     if (approach) {
       const a = approach.agent;
       approach.giveUp -= dt;
@@ -268,7 +283,8 @@ export function createTownLife({ scene, grid, info, npcs, rng, busy }) {
     linger(a, 2);
   }
 
-  return {
+  const api = {
+    noApproaches: false, // debug / tests
     update,
     agents,
     cats,
@@ -282,4 +298,5 @@ export function createTownLife({ scene, grid, info, npcs, rng, busy }) {
       catGeo.dispose();
     },
   };
+  return api;
 }

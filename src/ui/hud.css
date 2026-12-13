@@ -81,3 +81,18 @@
 .sleep-fade .sf-title { font-size: 34px; font-style: italic; color: #ffd27a; }
 .sleep-fade .sf-sub { margin-top: 8px; font: 15px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: #d9b98a; }
 @media (prefers-reduced-motion: reduce) { .goal-marker .gm-pin, .hud-float { animation: none; } }
+
+/* quest log */
+.hud-quests { display: flex; flex-direction: column; gap: 3px; max-width: 320px; padding: 6px 10px; border-radius: 6px; background: rgba(38, 24, 14, 0.7); border: 2px solid rgba(184, 121, 58, 0.8); color: #fbe9c6; font-size: 12px; }
+.hud-quests[hidden] { display: none; }
+.hq-head { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #d9b98a; }
+.hq { display: flex; justify-content: space-between; gap: 10px; }
+.hq b { font-weight: 600; }
+.hq span { color: #d9b98a; white-space: nowrap; }
+.hq.ready b, .hq.ready span { color: #9fe07a; }
+
+/* '!' (favour to ask) / '?' (waiting for you) over townspeople */
+.npc-mark { position: absolute; left: 0; top: 0; z-index: 8; pointer-events: none; width: 22px; height: 26px; margin: -30px 0 0 -11px; border-radius: 5px;
+  display: flex; align-items: center; justify-content: center; font: 800 18px/1 system-ui, sans-serif; color: #3a2414; background: #ffd27a; border: 2px solid #7a4a10; box-shadow: 0 3px 0 rgba(0,0,0,.3); }
+.npc-mark.q { background: #9fe07a; border-color: #2f5a1a; }
+.npc-mark[hidden] { display: none; }

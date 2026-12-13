@@ -505,15 +505,19 @@ export function placeTown(grid, rng, sets, layout, info) {
     if (d < bestD && h.w >= 7 && h.d >= 7) { bestD = d; hotel = h; }
   }
   if (hotel) hotel.hotel = true;
+  let bid = 0; // building ids (see occlude.js: a building between camera and player fades out)
+  const tag = (id) => { stat.tag = id; winGlow.tag = id; };
   for (const h of layout.houses) {
+    tag(++bid);
     const extra = house(lift(stat, h.base), lift(winGlow, h.base), rng, h);
+    tag(0);
     if (extra) {
       info.hotel = extra;
       info.npcSpots.sofia = extra.npc;
       for (const [i, j] of extra.blockCells) block(i, j);
     } else info.homes.push(h.door);
   }
-  if (layout.church) church(stat, winGlow, rng, layout.church, info, poi);
+  if (layout.church) { tag(++bid); church(stat, winGlow, rng, layout.church, info, poi); tag(0); }
 
   // ---- piazza: fountain, benches, stalls, planters ----
   const sq = layout.square;
@@ -522,11 +526,14 @@ export function placeTown(grid, rng, sets, layout, info) {
   for (let j = fj - 3; j <= fj + 3; j++) for (let i = fi - 3; i <= fi + 3; i++) if (Math.hypot(i + 0.5 - fi, j + 0.5 - fj) < 3.4) block(i, j);
   info.fountain = new THREE.Vector3(toX(fi), 0, toZ(fj));
   poi('fountain', new THREE.Vector3(toX(fi), 0, toZ(fj + 4.2)), { look: info.fountain });
-  for (const [bi, bj, rot] of [[fi - 7, fj - 1, 1], [fi + 6, fj - 1, 1], [fi - 1, fj + 6, 0]]) {
-    bench(stat, rng, bi, bj, rot);
+  for (const [bi, bj, rot, flip] of [[fi - 7, fj - 1, 1, false], [fi + 6, fj - 1, 1, true], [fi - 1, fj + 6, 0, true]]) {
+    bench(stat, rng, bi, bj, rot, flip);
     if (rot) { block(bi, bj); block(bi, bj + 1); block(bi, bj + 2); } else { block(bi, bj); block(bi + 1, bj); block(bi + 2, bj); }
-    const seat = rot ? W(bi + (bi < fi ? 1 : -1), bj + 1, 0) : W(bi + 1, bj - 1, 0);
-    poi('bench', seat, { look: info.fountain });
+    const front = rot ? W(bi + (flip ? -1 : 1), bj + 1, 0) : W(bi + 1, bj + (flip ? -1 : 1), 0);
+    // seat: on the bench, facing away from the backrest; `along` = direction of the seat's length
+    const seat = rot ? W(bi + (flip ? 0.1 : -0.1), bj + 1, 0) : W(bi + 1, bj + (flip ? 0.1 : -0.1), 0);
+    const yaw = rot ? (flip ? -Math.PI / 2 : Math.PI / 2) : (flip ? Math.PI : 0);
+    poi('bench', front, { look: info.fountain, seat, yaw, along: rot ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0) });
   }
   info.stalls = [];
   for (const [si, sj, who] of [[sq.i0 + 3, sq.j0 + 6, 'giuseppe'], [sq.i1 - 8, sq.j0 + 6, 'anna']]) {
@@ -686,6 +693,16 @@ export function placeTown(grid, rng, sets, layout, info) {
     if (grid.type[id] !== T_FIELD || grid.aux[id] !== CROP_VINE || j % 3 !== 1 || grid.blocked[id]) continue;
     if (!info.pois.every((p) => p.kind !== 'vines' || p.pos.distanceTo(W(i, j)) > 20)) continue;
     poi('vines', W(i, j), { look: W(i, j - 1) });
+    n++;
+  }
+  // lemon trees to pick from (trees stand on every 4th cell of a lemon grove)
+  for (let t = 0, n = 0; t < 30000 && n < 12; t++) {
+    const i = rng.int(EDGE, GW - EDGE - 1) & ~3, j = rng.int(EDGE, GD - EDGE - 1) & ~3;
+    if (!inGrid(i, j + 1)) continue;
+    const id = gidx(i, j), id2 = gidx(i, j + 1);
+    if (grid.type[id] !== T_FIELD || grid.aux[id] !== CROP_LEMON || grid.blocked[id2] || grid.h[id2] !== grid.h[id]) continue;
+    if (!info.pois.every((p) => p.kind !== 'lemons' || p.pos.distanceTo(W(i, j)) > 14)) continue;
+    poi('lemons', W(i, j + 1), { look: W(i, j) });
     n++;
   }
 

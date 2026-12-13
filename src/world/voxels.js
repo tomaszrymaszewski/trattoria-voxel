@@ -38,31 +38,41 @@ export function shade(hex, rng, l = 0.06, s = 0.04, h = 0.01) {
 
 export const BOX = new THREE.BoxGeometry(1, 1, 1);
 
+const STRIDE = 11; // i k j sx sy sz r g b rotY tag
+
 export class VoxelSet {
   constructor() {
     this.items = [];
+    this.tag = 0; // building id for the boxes added now (0 = not a building); see occlude.js
+    this.bounds = new Map(); // tag -> [minI, minK, minJ, maxI, maxK, maxJ] in voxel units
   }
   // Box with min corner (i, k, j) and size (sx, sy, sz) in voxel units.
   box(i, k, j, sx, sy, sz, color, mul = 1, rotY = 0) {
     const c = color instanceof THREE.Color ? color : _c.set(color);
-    this.items.push(i, k, j, sx, sy, sz, c.r * mul, c.g * mul, c.b * mul, rotY);
+    this.items.push(i, k, j, sx, sy, sz, c.r * mul, c.g * mul, c.b * mul, rotY, this.tag);
+    if (this.tag) {
+      let b = this.bounds.get(this.tag);
+      if (!b) this.bounds.set(this.tag, (b = [i, k, j, i + sx, k + sy, j + sz]));
+      b[0] = Math.min(b[0], i); b[1] = Math.min(b[1], k); b[2] = Math.min(b[2], j);
+      b[3] = Math.max(b[3], i + sx); b[4] = Math.max(b[4], k + sy); b[5] = Math.max(b[5], j + sz);
+    }
   }
   vox(i, k, j, color) {
     this.box(i, k, j, 1, 1, 1, color);
   }
   get count() {
-    return this.items.length / 10;
+    return this.items.length / STRIDE;
   }
   // Split into square tiles (in cells) so off-screen tiles are frustum-culled, for the camera and the
   // shadow pass alike. Returns a Group of InstancedMeshes.
   buildTiled(material, opts = {}, tile = 48) {
     const buckets = new Map();
     const it = this.items;
-    for (let o = 0; o < it.length; o += 10) {
+    for (let o = 0; o < it.length; o += STRIDE) {
       const key = `${Math.floor((it[o] + it[o + 3] / 2) / tile)},${Math.floor((it[o + 2] + it[o + 5] / 2) / tile)}`;
       let b = buckets.get(key);
       if (!b) buckets.set(key, (b = new VoxelSet()));
-      for (let q = 0; q < 10; q++) b.items.push(it[o + q]);
+      for (let q = 0; q < STRIDE; q++) b.items.push(it[o + q]);
     }
     const group = new THREE.Group();
     for (const b of buckets.values()) group.add(b.build(material, opts));
@@ -74,7 +84,9 @@ export class VoxelSet {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     const p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
     const it = this.items;
-    for (let n2 = 0, o = 0; o < it.length; n2++, o += 10) {
+    const tags = new Float32Array(n);
+    for (let n2 = 0, o = 0; o < it.length; n2++, o += STRIDE) {
+      tags[n2] = it[o + 10];
       const i = it[o], k = it[o + 1], j = it[o + 2], sx = it[o + 3], sy = it[o + 4], sz = it[o + 5];
       const r = it[o + 6], g = it[o + 7], b = it[o + 8], ry = it[o + 9];
       p.set(toX(i + sx / 2), toY(k + sy / 2), toZ(j + sz / 2));
@@ -83,6 +95,8 @@ export class VoxelSet {
       mesh.setMatrixAt(n2, m.compose(p, q, s));
       mesh.setColorAt(n2, c.setRGB(r, g, b));
     }
+    mesh.geometry = BOX.clone(); // own geometry so each tile can carry its building ids
+    mesh.geometry.setAttribute('aBld', new THREE.InstancedBufferAttribute(tags, 1));
     if (this.count === 0) mesh.count = 0;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;

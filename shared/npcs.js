@@ -15,8 +15,8 @@ export const NPCS = {
     role: 'owner of the trattoria',
     hostChance: 0.5,
     menu: [
-      { id: 'pasta', it: 'un piatto di pasta', price: 3, hunger: 45 },
-      { id: 'bruschetta', it: 'una bruschetta', price: 1, hunger: 18 },
+      { id: 'pasta', it: 'un piatto di pasta', price: 5, hunger: 45 },
+      { id: 'bruschetta', it: 'una bruschetta', price: 2, hunger: 18 },
     ],
   },
   rosa: {
@@ -37,9 +37,9 @@ export const NPCS = {
     greetFirst: 'Ciao! Panini freschi! Cosa desideri?',
     greetAgain: 'Ciao di nuovo! Hai fame?',
     menu: [
-      { id: 'panino', it: 'un panino', price: 2, hunger: 30 },
-      { id: 'focaccia', it: 'una focaccia', price: 1, hunger: 22 },
-      { id: 'cannolo', it: 'un cannolo', price: 1, hunger: 14 },
+      { id: 'panino', it: 'un panino', price: 3, hunger: 30 },
+      { id: 'focaccia', it: 'una focaccia', price: 2, hunger: 20 },
+      { id: 'cannolo', it: 'un cannolo', price: 2, hunger: 14 },
     ],
   },
   giuseppe: {
@@ -52,8 +52,8 @@ export const NPCS = {
     greetAgain: 'Ah, sei tu. Vuoi della frutta?',
     menu: [
       { id: 'mela', it: 'una mela', price: 1, hunger: 8 },
-      { id: 'pesca', it: 'una pesca', price: 1, hunger: 10 },
-      { id: 'cestino', it: 'un cestino di frutta', price: 2, hunger: 28 },
+      { id: 'pesca', it: 'una pesca', price: 1, hunger: 9 },
+      { id: 'cestino', it: 'un cestino di frutta', price: 3, hunger: 27 },
     ],
   },
   luca: {
@@ -65,9 +65,9 @@ export const NPCS = {
     greetFirst: 'Ehi, ciao! Benvenuto al chiosco. Gelato? Pizzetta?',
     greetAgain: 'Ciao amico! Cosa prendi?',
     menu: [
-      { id: 'gelato', it: 'un gelato', price: 1, hunger: 12 },
-      { id: 'pizzetta', it: 'una pizzetta', price: 2, hunger: 26 },
-      { id: 'granita', it: 'una granita', price: 1, hunger: 8 },
+      { id: 'gelato', it: 'un gelato', price: 2, hunger: 12 },
+      { id: 'pizzetta', it: 'una pizzetta', price: 3, hunger: 26 },
+      { id: 'granita', it: 'una granita', price: 1, hunger: 7 },
     ],
   },
   sofia: {

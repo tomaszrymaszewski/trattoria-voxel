@@ -9,6 +9,7 @@
 //   KeepAlive:        https://developers.deepgram.com/docs/agent-keep-alive
 import { WebSocketServer, WebSocket } from 'ws';
 import { NPCS, INTERRUPTS, OPENERS, HOTEL_NAME, HOTEL_PRICE, WORK_PAY_PER_HOUR, SLEEPY_BELOW } from '../shared/npcs.js';
+import { questById } from '../shared/quests.js';
 
 const AGENT_URL = process.env.DEEPGRAM_AGENT_URL || 'wss://agent.deepgram.com/v1/agent/converse';
 const MAX_HISTORY = 24;
@@ -45,7 +46,16 @@ function sanitizeContext(c = {}) {
     hasJob: c?.hasJob === true,
     interrupt,
     opener: !!OPENERS.find((x) => x.id === c?.opener),
+    quest: sanitizeQuest(c?.quest, npc),
   };
+}
+// { id, phase }: 'offer' (this NPC asks for help), 'done' (the player finished this NPC's quest),
+// 'deliver' (the player brings this NPC something from another NPC)
+function sanitizeQuest(q, npc) {
+  const def = questById(q?.id);
+  if (!def || !['offer', 'done', 'deliver'].includes(q?.phase)) return null;
+  if (q.phase === 'deliver' ? def.to !== npc : def.giver !== npc) return null;
+  return { def, phase: q.phase };
 }
 
 const fn = (name, description, properties = {}, required = []) => ({
@@ -85,6 +95,14 @@ function promptFor(ctx) {
   } else if (ctx.interrupt) {
     p += ` Right now the player is washing dishes in the trattoria kitchen. You have just said to them: "${ctx.interrupt.line}" ${ctx.interrupt.note} Wait for their answer, reply in one short sentence, then tell them to go back to work (for example "Bene, torna al lavoro!").`;
   }
+  const q = ctx.quest;
+  if (q?.phase === 'offer') {
+    p += ` You need a favour from the player: "${q.def.ask}" (${q.def.en}) After greeting them, ask for this help in simple Italian and say you will give them ${q.def.reward} coins (monete). If they agree (sì, va bene, certo, ok…), call the function accept_quest, then explain briefly where to go. If they say no, that is fine.`;
+  } else if (q?.phase === 'done') {
+    p += ` The player has just done the favour you asked: ${q.def.en} You have already said thank you and given them ${q.def.reward} coins. Chat a little about it.`;
+  } else if (q?.phase === 'deliver') {
+    p += ` The player has just brought you ${q.def.carry} from ${NPCS[q.def.giver].name}. You have already thanked them and given them ${q.def.reward} coins. Chat a little about it.`;
+  }
   return p;
 }
 
@@ -99,11 +117,14 @@ function functionsFor(ctx) {
   const sleepy = ctx.energy < SLEEPY_BELOW;
   if (sleepy && npc.hotel) list.push(fn('book_room', `Rent the player a room for tonight (${HOTEL_PRICE} coins), only after they clearly ask for one. Returns whether they could pay.`));
   else if (sleepy && ctx.canHost) list.push(fn('offer_bed', 'Call only after the player clearly asked to sleep at your house tonight and you agree.'));
+  if (ctx.quest?.phase === 'offer') list.push(fn('accept_quest', `Call when the player agrees to help you (${ctx.quest.def.en}).`));
   return list;
 }
 
 function greetingFor(ctx, again) {
   if (ctx.interrupt) return ctx.interrupt.line;
+  if (ctx.quest && ctx.quest.phase !== 'offer') return ctx.quest.def.thanks;
+  if (ctx.quest && again) return `Ciao! ${ctx.quest.def.ask}`;
   if (ctx.npc === 'marco') return again ? GREETING_AGAIN : GREETING_FIRST;
   const npc = NPCS[ctx.npc];
   return again ? npc.greetAgain : npc.greetFirst;

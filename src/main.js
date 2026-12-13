@@ -18,6 +18,10 @@ import { createWork, STOP_HUNGER } from './game/work.js';
 import { computeHints } from './game/hints.js';
 import { createTownLife } from './game/townlife.js';
 import { createInteractions } from './game/interact.js';
+import { createQuests } from './game/quests.js';
+import { updateOcclusion } from './world/occlude.js';
+import { isBoxedIn } from './world/collision.js';
+import { reachableFrom } from './world/traps.js';
 import { NPCS, HOTEL_NAME, HOTEL_PRICE, INTERRUPTS, WORK_PAY_PER_HOUR, SLEEPY_BELOW } from '../shared/npcs.js';
 
 // ---- renderer / scene ------------------------------------------------------------------
@@ -65,6 +69,7 @@ let world = null, grid = null, info = null, fadeGroup = null;
 let marco = null;
 let life = null; // town life: walking townspeople, customers, cats
 let pendingBed = null; // { npcId, where }: agreed to sleep somewhere; E near the host goes to bed
+let talkQuest = null; // { npc, id, phase }: quest context of the conversation being opened
 let approach = null; // { id, opener }: an NPC walked up to the player and started talking
 let npcs = []; // { id, name, def, obj: { group, update, headWorld }, range }
 let pointLights = [], candleLight = null;
@@ -118,17 +123,65 @@ function loadWorld(newSeed) {
     npcs.push({ id, name: def.name, def, obj, range: id === 'marco' ? 2.5 : 2.4 });
   }
   marco = npcs.find((n) => n.id === 'marco').obj;
+  reach = reachableFrom(grid, cellX(spawn.x), cellZ(spawn.z));
+  quests.setupWorld(scene, grid, info, makeRng(seed).fork('quests')); // hiding spots, before the cats
   life = createTownLife({
     scene, grid, info, npcs, rng: makeRng(seed).fork('life'),
     busy: (id) => conv.current()?.id === id || pendingBed?.npcId === id,
   });
   pendingBed = null; approach = null;
+  // npc '!' / '?' markers
+  for (const m of npcMarks.values()) m.remove();
+  npcMarks.clear();
+  for (const n of npcs) { const m = document.createElement('div'); m.className = 'npc-mark'; m.hidden = true; ui.appendChild(m); npcMarks.set(n.id, m); }
+  syncQuestWorld();
   placePlayer(spawn.x, spawn.z);
   seedLabel.textContent = `seed ${seed}`;
 }
 
+const npcMarks = new Map();
+let reach = null; // cells reachable on foot from the spawn (for rescuing a stuck player)
+let stuckT = 0;
+// Safety net: if the player is ever boxed in (no direction to walk), lift them to the nearest open spot.
+function rescueIfStuck(dt, frozen) {
+  const pp = player.group.position;
+  if (frozen || player.airborne || !isBoxedIn(grid, pp)) { stuckT = 0; return; }
+  stuckT += dt;
+  if (stuckT < 1.5) return;
+  stuckT = 0;
+  const i0 = cellX(pp.x), j0 = cellZ(pp.z);
+  for (let r = 1; r < 40; r++)
+    for (let dj = -r; dj <= r; dj++)
+      for (let di = -r; di <= r; di++) {
+        if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+        const i = i0 + di, j = j0 + dj;
+        if (i < 0 || j < 0 || i >= GW || j >= GD || !reach[gidx(i, j)]) continue;
+        const x = (i - GW / 2 + 0.5) * S, z = (j - GD / 2 + 0.5) * S;
+        if (isBoxedIn(grid, { x, z })) continue;
+        placePlayer(x, z);
+        hud.toast('<i>Oplà!</i> You climbed out.');
+        return;
+      }
+}
+// found things stay found after loading a save
+function syncQuestWorld() {
+  quests.syncWorld();
+  const g = state.quests.gatto;
+  for (const c of life?.cats || []) if (c.quest === 'gatto') c.group.visible = !g || g.s === 'active';
+}
+// every conversation the player starts goes through here, so quests can complete / be offered
+function openTalk(n, opts = {}) {
+  const r = opts.forced ? null : quests.onTalk(n.id);
+  talkQuest = r ? { npc: n.id, ...r } : null;
+  if (r?.phase === 'done' && r.id === 'gatto') syncQuestWorld();
+  conv.open({ id: n.id, name: n.name }, opts);
+}
+
 function placePlayer(x, z) {
-  player.group.position.set(x, 0, z);
+  const i = cellX(x), j = cellZ(z);
+  const y = i >= 0 && j >= 0 && i < GW && j < GD ? grid.h[gidx(i, j)] * S : 0;
+  player.group.position.set(x, y, z);
+  player.snapToGround(y);
   cam.snap(player.group.position);
 }
 
@@ -145,6 +198,7 @@ const conv = createConversation({
     energy: Math.round(state.tiredness),
     interrupt: interrupt && interrupt.npc === id ? interrupt.id : null,
     opener: approach && approach.id === id ? approach.opener.id : null,
+    quest: talkQuest && talkQuest.npc === id && talkQuest.phase ? { id: talkQuest.id, phase: talkQuest.phase } : null,
   }),
   onFunction: handleFunction,
   onAssistantText(id, text) {
@@ -164,8 +218,9 @@ goal.hidden = true;
 goal.innerHTML = '<span class="gm-label"></span><span class="gm-pin"></span>';
 ui.appendChild(goal);
 const goalLabel = goal.querySelector('.gm-label');
+const quests = createQuests({ state, hud, markDirty: () => { dirty = true; } });
 const interactions = createInteractions({
-  state, hud, player, get life() { return life; }, get info() { return info; },
+  state, hud, player, quests, get life() { return life; }, get info() { return info; },
   rng: makeRng((Date.now() & 0xffff) ^ 0x51ab), markDirty: () => { dirty = true; },
 });
 const fadeEl = document.createElement('div');
@@ -185,6 +240,12 @@ function giveJob() {
 
 function handleFunction(npcId, name, args) {
   const npc = NPCS[npcId];
+  if (name === 'accept_quest') {
+    if (!talkQuest || talkQuest.npc !== npcId || talkQuest.phase !== 'offer') return 'Error: there is no favour to accept right now.';
+    const r = quests.accept(talkQuest.id);
+    talkQuest.phase = null;
+    return r;
+  }
   if (name === 'offer_job' && npcId === 'marco') {
     giveJob();
     return 'Done: the player now has the dishwashing job. Tell them to go to the sink in the kitchen when they want to work.';
@@ -281,7 +342,7 @@ function interact() {
     return startWork();
   }
   if (nearBed) return goToSleep(pendingBed.where);
-  if (nearNpc) return conv.open({ id: nearNpc.id, name: nearNpc.name });
+  if (nearNpc) return openTalk(nearNpc);
   if (nearThing) return interactions.use(nearThing);
 }
 const seedLabel = document.createElement('div');
@@ -340,6 +401,7 @@ function startNewGame() {
   const next = urlSeedParam !== null ? seedFromUrl() : Math.floor(Math.random() * 1e9) >>> 0;
   if (next !== seed || !world) loadWorld(next);
   resetState(state, seed);
+  syncQuestWorld();
   conv.setHistories({});
   placePlayer(spawn.x, spawn.z);
   clearSave();
@@ -350,6 +412,7 @@ function startNewGame() {
 
 function continueGame(sv) {
   restoreState(state, sv);
+  syncQuestWorld();
   state.seed = seed;
   conv.setHistories(sv.conversations);
   const x = sv.player?.x, z = sv.player?.z;
@@ -402,7 +465,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (mode !== 'playing' || typing(e)) return;
-  if (e.code === 'Space') return; // reserved for the voice module (push-to-talk)
+  if (e.code === 'Space') { // jump; inside a conversation the voice module uses Space for push-to-talk
+    e.preventDefault();
+    if (!conv.isOpen() && !e.repeat && !sleeping) player.jump();
+    return;
+  }
   keys.add(e.code);
   if (e.code === 'KeyE' && !e.repeat) interact();
 });
@@ -482,7 +549,7 @@ function currentGoal() {
   }
   if (state.hunger < 30 && state.jobOffered) return [info.sink.stand, 'Lavoro · work'];
   if (!state.jobOffered) return [spot('marco'), 'Marco'];
-  return null;
+  return quests.goal(pp, npcs, interactions.cooled);
 }
 function updateGoal(active) {
   const g = active ? currentGoal() : null;
@@ -551,6 +618,7 @@ renderer.setAnimationLoop(() => {
     const moveKey = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => keys.has(k));
     interactions.update(dt, moveKey && !open);
     player.update(dt, keys, open || state.working || interactions.busy(), grid, 1 - 0.3 * tired, scrub); // up to 30% slower when exhausted
+    rescueIfStuck(dt, open || state.working || interactions.busy());
     // town life: walkers, customers while working, NPCs coming up to talk
     life.update(dt, t, state.hour, pp, {
       working: state.working,
@@ -565,7 +633,7 @@ renderer.setAnimationLoop(() => {
     const w2 = !open && life.wantsToApproach();
     if (w2) {
       const who = npcs.find((n) => n.id === w2.id);
-      if (who) { approach = w2; conv.open({ id: who.id, name: who.name }); }
+      if (who) { approach = w2; openTalk(who); }
       else life.clearApproach();
     }
     if (pendingBed) {
@@ -607,11 +675,13 @@ renderer.setAnimationLoop(() => {
   sunDir.copy(dayNight.update(hour));
   if (window.__trattoria?.overview) { scene.fog.near = 2000; scene.fog.far = 4000; }
   updateShadowCamera(focus);
+  updateOcclusion(cam.camera, pp, mode !== 'title' && !window.__trattoria?.overview, info.buildings);
   lampPool.update(dt, focus);
   if (mode !== 'title') {
     hud.update(state, dayNight.isNight());
     hud.setHints(mode === 'playing' && !sleeping ? computeHints({
       state, talkingTo: talkNpc?.id, forced: conv.isForced(), working: state.working, nearSink, nearNpc, nearBed, nearThing,
+      questOffer: talkQuest && talkQuest.npc === talkNpc?.id && talkQuest.phase === 'offer', nearMark: nearNpc ? quests.marker(nearNpc.id) : null,
       talkedToMarco: (conv.getHistories().marco || []).length > 0,
     }) : []);
   }
@@ -636,6 +706,23 @@ renderer.setAnimationLoop(() => {
     prompt.style.transform = `translate(${ps.x}px, ${ps.y}px) translate(-50%, -100%)`;
   }
   updateGoal(playing && !open && !state.working && !sleeping);
+  // quest markers over townspeople, and the quest log
+  quests.update(t);
+  for (const n of npcs) {
+    const el = npcMarks.get(n.id);
+    const mk = playing && !open && !sleeping ? quests.marker(n.id) : null;
+    let show = false;
+    if (mk && n.obj.group.visible !== false && n.obj.group.position.distanceTo(pp) < 60) {
+      const sp = projectToScreen(n.obj.headWorld());
+      if (sp.onScreen) {
+        show = true;
+        if (el.textContent !== mk) { el.textContent = mk; el.classList.toggle('q', mk === '?'); }
+        el.style.transform = `translate(${Math.round(sp.x)}px, ${Math.round(sp.y)}px)`;
+      }
+    }
+    if (el.hidden === show) el.hidden = !show;
+  }
+  if (mode !== 'title') hud.setQuests(quests.list());
 
   fx.setTired(mode === 'playing' || mode === 'paused' ? tired : 0);
   fx.render();

@@ -21,7 +21,11 @@ spoken voice. You work for coins, spend them on food, and find a bed for the nig
   piazza (fountain, benches, market stalls) sit in the middle of the main village. A church sits
   higher up the slope. Two smaller hamlets lie further along the coast, linked by a cliff path and a
   ridge trail through terraced vineyards and lemon groves, with farmhouses in the hills. Crossing
-  the map on foot takes a while. `?seed=123` picks a different village.
+  the map on foot takes a while. `?seed=123` picks a different village. A house or the church
+  standing between the camera and you fades out as a whole (screen-door transparency), and terrace
+  walls or trees in the way fade in a circle around you. When the town is generated, any pit you
+  could drop into but not climb out of is filled in. If you ever get boxed in anyway, the game lifts
+  you out after a moment.
 - **Day and night:** one game clock (a day lasts 10 real minutes) drives the sun and moon, sky,
   fog and ambient light. Street lamps, windows and the trattoria lamps glow at night.
 - **HUD:** time, coins, a hunger bar and an **energy** bar (*energia*). Both drain over the day, and
@@ -39,7 +43,9 @@ spoken voice. You work for coins, spend them on food, and find a bed for the nig
   energy.
 - **Food:** Anna (panini) and Giuseppe (fruit) at the market stalls, Luca at the harbour kiosk and
   Marco in the trattoria sell food. Order in Italian; a successful order spends coins and fills the
-  hunger bar. Without enough coins they refuse.
+  hunger bar. Without enough coins they refuse. Food is priced so a long day at the sink only just
+  feeds you (about 9–10 hunger per coin; a day of hunger costs about 8–9 coins). Favours (below),
+  fishing, grapes and lemons make the difference.
 - **Sleep:** only when your energy is low (below 35). Ask Sofia at the **Hotel Sole** for a room
   (5 coins), or ask someone if you can sleep at their house; each person decides from their
   personality and a seeded roll per day. Agreeing doesn't put you to sleep on the spot: press **E**
@@ -50,9 +56,17 @@ spoken voice. You work for coins, spend them on food, and find a bed for the nig
   fountain, benches, stalls, viewpoints, the harbour and the church, sit down for a while, and go home
   at night. Now and then one of them walks up to you and starts a conversation ("Scusa, sai che ore
   sono?", "Sei nuovo qui? Come ti chiami?", …).
+- **Favours (side quests):** people with a **!** over their head need help, and pay coins for it.
+  Rosa wants lemons from the groves, Marco grapes from the vineyards, Luca two fish. Sofia sends a
+  letter to Franco's farm, Giuseppe sends fruit to Luca, and Franco sends eggs to Rosa. Paolo's
+  ginger cat Briciola is lost in another village, Giulia lost a gold ring on a far-away path, Chiara
+  wants you to visit three viewpoints, and Anna wants the church bell rung. The person asks in
+  Italian when you talk to them; say yes ("Sì, ti aiuto!") to accept, and up to three can be active
+  at once. A **?** marks someone waiting for you. The quest log sits under the hints, and the goal
+  marker points at the next step (for lost things, only at a rough area). Progress is saved.
 - **Things to do:** each teaches a word or two. Drink at the fountain (*l'acqua*, a bit of energy),
-  sit on a bench to rest, admire the viewpoints, ring the church bell, fish from the pier (sometimes
-  you catch something to eat), pick grapes in the vineyards, look at the boats in the harbour and
+  sit on a bench to rest (you actually sit down, and townspeople do too), admire the viewpoints, ring the church bell, fish from the pier (sometimes
+  you catch something to eat), pick grapes in the vineyards and lemons in the groves, look at the boats in the harbour and
   pet the cats.
 - **People:** Marco and Rosa (trattoria), Anna and Giuseppe (market), Sofia (hotel), Luca (harbour
   kiosk), and Paolo, Giulia, Chiara and Franco, who wander around town. There are also nameless
@@ -128,7 +142,7 @@ An explicit `?seed=` starts that world; without it, Continue resumes your saved 
 |---|---|
 | W A S D | move |
 | E | talk to the person next to you; at the kitchen sink, start or stop washing dishes; use things around town (fountain, bench, bell, pier, vines, cats); go to bed once someone gave you one |
-| hold Space | speak (release when done; taps under 300 ms are ignored) |
+| Space | jump (gets you up a terrace step or two); in a conversation, hold to speak (taps under 300 ms are ignored) |
 | Esc | leave the conversation; otherwise open the pause menu (Resume, Settings, Quit to start screen) |
 
 Holding Space while someone is talking interrupts them. When someone talks to you while you work,

@@ -7,7 +7,7 @@ import { LOW } from './state.js';
 const K = (k) => `<kbd>${k}</kbd>`;
 
 export function computeHints(g) {
-  const { state, talkingTo, forced, working, nearSink, nearNpc, nearBed, nearThing, talkedToMarco } = g;
+  const { state, talkingTo, forced, working, nearSink, nearNpc, nearBed, nearThing, talkedToMarco, questOffer, nearMark } = g;
   const out = [];
   const hungry = state.hunger < LOW, tired = state.tiredness < LOW;
   const cheapest = Math.min(...Object.values(NPCS).flatMap((n) => (n.menu || []).map((m) => m.price)));
@@ -19,6 +19,7 @@ export function computeHints(g) {
       return out;
     }
     out.push({ kind: 'do', html: `Hold ${K('Space')} to speak · ${K('Esc')} to leave` });
+    if (questOffer) out.push({ kind: 'say', html: `${npc.name} needs a favour. To help: <i>“Sì, ti aiuto!”</i> · Not now: <i>“No, mi dispiace.”</i>` });
     if (talkingTo === 'marco' && !state.jobOffered) out.push({ kind: 'say', html: `Ask for work: <i>“Hai un lavoro per me?”</i>` });
     if (talkingTo === 'marco' && state.jobOffered && !state.everWorked)
       out.push({ kind: 'do', html: `<b>You got the job!</b> Press ${K('Esc')} to end the conversation, then go to the sink in the kitchen.` });
@@ -42,7 +43,7 @@ export function computeHints(g) {
   } else if (nearSink) {
     out.push({ kind: 'do', html: `This is the dishwashing station. Ask Marco for the job first.` });
   } else if (nearNpc) {
-    out.push({ kind: 'do', html: `Press ${K('E')} to talk to <b>${nearNpc.name}</b>` });
+    out.push({ kind: 'do', html: `Press ${K('E')} to talk to <b>${nearNpc.name}</b>${nearMark === '!' ? ': they need a favour' : nearMark === '?' ? ': they are waiting for you' : ''}` });
   } else if (nearThing) {
     out.push({ kind: 'do', html: `Press ${K('E')} to ${nearThing.label}` });
   } else if (state.jobOffered && !state.everWorked) {
@@ -52,7 +53,7 @@ export function computeHints(g) {
   } else if (!state.jobOffered) {
     out.push({ kind: 'do', html: `You need coins. Ask <b>Marco</b> in the trattoria for a job.` });
   } else if (!hungry && !tired) {
-    out.push({ kind: 'do', html: `Explore the village and the hills: chat in Italian, drink at the fountain, ring the church bell, fish from the pier, pick grapes. People may stop you to talk. Wash dishes when you need coins.` });
+    out.push({ kind: 'do', html: `Explore the village and the hills. People with a <b>!</b> over their head need a favour (it pays). Drink at the fountain, ring the church bell, fish from the pier, pick grapes and lemons. Wash dishes when you need coins.` });
   }
 
   if (hungry) {

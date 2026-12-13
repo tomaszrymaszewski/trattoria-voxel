@@ -26,23 +26,26 @@ export function createVillager(scene, look, pos, yaw = 0, { ghost = true } = {})
   const wide = L.build;
 
   // legs (pivots at the hip so they can walk and sit) / skirt
-  const legs = [];
+  const legs = [], knees = [];
   if (L.lower === 'skirt') {
     for (const x of [-0.1, 0.1]) {
       const leg = pivot(body, x, 0.62, 0);
-      part(leg, 0.14, 0.45, 0.16, L.skin, 0, -0.38, 0);
-      part(leg, 0.16, 0.08, 0.22, L.shoes, 0, -0.58, 0.03);
-      legs.push(leg);
+      part(leg, 0.14, 0.22, 0.16, L.skin, 0, -0.2, 0);
+      const knee = pivot(leg, 0, -0.3, 0);
+      part(knee, 0.14, 0.24, 0.16, L.skin, 0, -0.12, 0);
+      part(knee, 0.16, 0.08, 0.22, L.shoes, 0, -0.28, 0.03);
+      legs.push(leg); knees.push(knee);
     }
     part(body, 0.5 * wide, 0.42, 0.34, L.lowerColor, 0, 0.5, 0);
   } else {
     const shorts = L.lower === 'shorts';
     for (const x of [-0.11, 0.11]) {
       const leg = pivot(body, x, 0.62, 0);
-      part(leg, 0.19, shorts ? 0.26 : 0.6, 0.21, L.lowerColor, 0, shorts ? -0.15 : -0.32, 0);
-      if (shorts) part(leg, 0.15, 0.34, 0.17, L.skin, 0, -0.45, 0);
-      part(leg, 0.21, 0.09, 0.27, L.shoes, 0, -0.575, 0.03);
-      legs.push(leg);
+      part(leg, 0.19, shorts ? 0.26 : 0.32, 0.21, L.lowerColor, 0, shorts ? -0.13 : -0.16, 0);
+      const knee = pivot(leg, 0, -0.3, 0);
+      part(knee, shorts ? 0.15 : 0.19, 0.26, shorts ? 0.17 : 0.21, shorts ? L.skin : L.lowerColor, 0, -0.13, 0);
+      part(knee, 0.21, 0.09, 0.27, L.shoes, 0, -0.275, 0.03);
+      legs.push(leg); knees.push(knee);
     }
   }
   const torso = pivot(body, 0, 0.62, 0);
@@ -133,9 +136,11 @@ export function createVillager(scene, look, pos, yaw = 0, { ghost = true } = {})
     walkPhase += dt * (3 + 6 * mv);
     sit += ((motion.sitting ? 1 : 0) - sit) * (1 - Math.exp(-8 * dt));
     const sw = Math.sin(walkPhase) * 0.65 * swing;
-    legs[0].rotation.x = sw - sit * 1.45;
-    legs[1].rotation.x = -sw - sit * 1.45;
-    body.position.y = Math.abs(Math.cos(walkPhase)) * 0.04 * swing - sit * 0.42;
+    legs[0].rotation.x = sw - sit * 1.5;
+    legs[1].rotation.x = -sw - sit * 1.5;
+    knees[0].rotation.x = Math.max(0, -sw) * 0.8 + sit * 1.5;
+    knees[1].rotation.x = Math.max(0, sw) * 0.8 + sit * 1.5;
+    body.position.y = Math.abs(Math.cos(walkPhase)) * 0.04 * swing - sit * 0.13;
     const relHead = Math.atan2(Math.sin(toPlayer - baseYaw), Math.cos(toPlayer - baseYaw));
     const headYaw = open ? 0 : near ? Math.max(-0.8, Math.min(0.8, relHead)) : Math.sin(t * 0.5) * 0.3;
     head.rotation.y += (headYaw - head.rotation.y) * (1 - Math.exp(-4 * dt));

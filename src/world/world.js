@@ -2,7 +2,9 @@
 // (static voxels split into tiles for culling) plus sea and ground planes.
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
-import { VoxelSet, createGrid, GW, GD, S, SEA_H } from './voxels.js';
+import { VoxelSet, createGrid, GW, GD, S, SEA_H, cellX, cellZ, toX, toY, toZ } from './voxels.js';
+import { fixTraps } from './traps.js';
+import { addOcclusionCut } from './occlude.js';
 import { buildTrattoria, makeSignTexture } from './trattoria.js';
 import { layoutTown, buildTownGround, placeTown } from './town.js';
 
@@ -19,9 +21,18 @@ export function buildWorld(scene, seed) {
 
   const info = buildTrattoria(grid, rng.fork('trattoria'), sets);
   const layout = layoutTown(grid, rng.fork('town'));
-  buildTownGround(grid, rng.fork('ground-voxels'), sets.stat, layout.noise);
   const placed = placeTown(grid, rng.fork('props'), sets, layout, info);
+  // fill any pit the player could fall into and not climb out of (props are placed by now)
+  info.pitsFilled = fixTraps(grid, cellX(info.doorCenter.x), cellZ(info.doorCenter.z + 2.2));
+  buildTownGround(grid, rng.fork('ground-voxels'), sets.stat, layout.noise);
   info.streetLamps = placed.streetLamps;
+  // building bounding boxes (world space) by building id, for see-through buildings
+  info.buildings = [];
+  for (const set of Object.values(sets))
+    for (const [tag, b] of set.bounds) {
+      const box = new THREE.Box3(new THREE.Vector3(toX(b[0]), toY(b[1]), toZ(b[2])), new THREE.Vector3(toX(b[3]), toY(b[4]), toZ(b[5])));
+      if (info.buildings[tag]) info.buildings[tag].union(box); else info.buildings[tag] = box;
+    }
   info.seaDir = layout.seaDir;
   info.stalls ||= [];
   info.npcSpots ||= {};
@@ -35,6 +46,7 @@ export function buildWorld(scene, seed) {
   // Street lamp heads and house windows: their colour is scaled by the day/night cycle.
   const lampMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
   const winMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  for (const m of [statMat, fadeMat, glowMat, glowFadeMat, lampMat, winMat]) addOcclusionCut(m); // see-through walls in front of the player
   const statMesh = sets.stat.buildTiled(statMat);
   const fadeMesh = sets.fade.build(fadeMat);
   const glowMesh = sets.glow.build(glowMat, { cast: false, receive: false });
@@ -85,13 +97,13 @@ export function buildWorld(scene, seed) {
     lamps: placed.streetLamps.length, windows: sets.winGlow.count, tiles: statMesh.children.length,
     houses: layout.houses.length, sea,
   };
-  console.log(`[world] seed=${seed} built in ${Math.round(performance.now() - t0)}ms`, counts);
+  console.log(`[world] seed=${seed} built in ${Math.round(performance.now() - t0)}ms, ${info.pitsFilled} pit cells filled`, counts);
 
   const dispose = () => {
     scene.remove(root);
     root.traverse((o) => {
       if (o.isInstancedMesh) o.dispose();
-      else if (o.geometry) o.geometry.dispose(); // the shared voxel BOX lives only on InstancedMeshes
+      if (o.geometry) o.geometry.dispose(); // each voxel tile owns its box geometry (with building ids)
       if (o.material) [].concat(o.material).forEach((m) => { m.map?.dispose(); m.dispose(); });
     });
   };

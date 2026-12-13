@@ -20,7 +20,8 @@ export function createHud(root) {
     <div class="hud-meter hud-tired" title="Energy: drains over the day, faster while working; sleep (or rest on a bench) to fill it">
       <span class="hud-label">Energy <i>energia</i></span><span class="hud-bar"><span class="hud-fill"></span></span>
     </div>
-    <div class="hud-hints" aria-live="polite"></div>`;
+    <div class="hud-hints" aria-live="polite"></div>
+    <div class="hud-quests" hidden></div>`;
   root.appendChild(el);
   const toasts = document.createElement('div');
   toasts.className = 'hud-toasts';
@@ -34,6 +35,8 @@ export function createHud(root) {
   const hungerM = el.querySelector('.hud-hunger'), hungerF = hungerM.querySelector('.hud-fill');
   const tiredM = el.querySelector('.hud-tired'), tiredF = tiredM.querySelector('.hud-fill');
   const hints = el.querySelector('.hud-hints');
+  const quests = el.querySelector('.hud-quests');
+  let lastQuests = '';
   let lastNight = null, lastHints = '';
   let lastCoins = -1;
 
@@ -58,6 +61,13 @@ export function createHud(root) {
     setHints(list) {
       const html = list.map((h) => `<div class="hud-hint hint-${h.kind || 'do'}">${h.html}</div>`).join('');
       if (html !== lastHints) { hints.innerHTML = html; lastHints = html; }
+    },
+    // Quest log: [{ title, en, prog, ready }]
+    setQuests(list) {
+      const html = list.length
+        ? `<div class="hq-head">Favori · quests</div>` + list.map((q) => `<div class="hq${q.ready ? ' ready' : ''}" title="${q.en.replace(/"/g, '&quot;')}"><b>${q.title}</b><span>${q.prog}</span></div>`).join('')
+        : '';
+      if (html !== lastQuests) { quests.innerHTML = html; quests.hidden = !html; lastQuests = html; }
     },
     toast(html, ms = 2600) {
       const t = document.createElement('div');

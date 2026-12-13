@@ -182,19 +182,20 @@ export function fountain(set, rng, ci, cj) {
   set.box(ci + 0.1, 4.85, cj + 0.1, 0.8, 0.8, 0.8, '#7fc4dc');
 }
 
-export function bench(set, rng, i, j, along) {
+// A 3-cell bench. along: runs along z (else x). flip puts the backrest on the other side.
+export function bench(set, rng, i, j, along, flip = false) {
   const wood = shade('#8a5a36', rng, 0.05), iron = '#2e2a26';
   const len = 3;
   if (along) {
     set.box(i + 0.15, 0, j + 0.1, 0.15, 0.8, 0.15, iron);
     set.box(i + 0.15, 0, j + len - 0.25, 0.15, 0.8, 0.15, iron);
     set.box(i + 0.05, 0.8, j, 0.8, 0.15, len, wood);
-    set.box(i - 0.05, 0.95, j, 0.15, 0.8, len, wood);
+    set.box(flip ? i + 0.8 : i - 0.05, 0.95, j, 0.15, 0.8, len, wood);
   } else {
     set.box(i + 0.1, 0, j + 0.15, 0.15, 0.8, 0.15, iron);
     set.box(i + len - 0.25, 0, j + 0.15, 0.15, 0.8, 0.15, iron);
     set.box(i, 0.8, j + 0.05, len, 0.15, 0.8, wood);
-    set.box(i, 0.95, j - 0.05, len, 0.8, 0.15, wood);
+    set.box(i, 0.95, flip ? j + 0.8 : j - 0.05, len, 0.8, 0.15, wood);
   }
 }
 

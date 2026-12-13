@@ -2,9 +2,10 @@
 // menus, prices, seeded "will they host you?" chances). Appearance and placement live in
 // src/world/villagers.js. Prompts are built only on the server.
 
-export const WORK_PAY_PER_HOUR = 5; // coins per game hour of dishwashing
+export const WORK_PAY_PER_HOUR = 1; // coins per game hour of dishwashing
 export const HOTEL_NAME = 'Hotel Sole';
-export const HOTEL_PRICE = 10; // coins per night
+export const HOTEL_PRICE = 5; // coins per night
+export const SLEEPY_BELOW = 35; // energy (0..100) below which you can go to bed
 
 // Food: hunger points restored per item. Prices in coins (monete).
 export const NPCS = {
@@ -14,8 +15,8 @@ export const NPCS = {
     role: 'owner of the trattoria',
     hostChance: 0.5,
     menu: [
-      { id: 'pasta', it: 'un piatto di pasta', price: 6, hunger: 45 },
-      { id: 'bruschetta', it: 'una bruschetta', price: 3, hunger: 18 },
+      { id: 'pasta', it: 'un piatto di pasta', price: 3, hunger: 45 },
+      { id: 'bruschetta', it: 'una bruschetta', price: 1, hunger: 18 },
     ],
   },
   rosa: {
@@ -24,7 +25,7 @@ export const NPCS = {
     role: 'the cook in Marco\'s trattoria kitchen',
     personality: 'You are a warm, chatty grandmother type who loves feeding people and asks lots of small questions.',
     hostChance: 0.75,
-    greetFirst: 'Ciao! Io sono Rosa, la cuoca. Benvenuto in cucina!',
+    greetFirst: 'Ciao! Io sono Rosa, la cuoca. Benvenuto in cucina! Come ti chiami?',
     greetAgain: 'Eccoti! Tutto bene?',
   },
   anna: {
@@ -36,9 +37,9 @@ export const NPCS = {
     greetFirst: 'Ciao! Panini freschi! Cosa desideri?',
     greetAgain: 'Ciao di nuovo! Hai fame?',
     menu: [
-      { id: 'panino', it: 'un panino', price: 4, hunger: 30 },
-      { id: 'focaccia', it: 'una focaccia', price: 3, hunger: 22 },
-      { id: 'cannolo', it: 'un cannolo', price: 3, hunger: 14 },
+      { id: 'panino', it: 'un panino', price: 2, hunger: 30 },
+      { id: 'focaccia', it: 'una focaccia', price: 1, hunger: 22 },
+      { id: 'cannolo', it: 'un cannolo', price: 1, hunger: 14 },
     ],
   },
   giuseppe: {
@@ -51,8 +52,8 @@ export const NPCS = {
     greetAgain: 'Ah, sei tu. Vuoi della frutta?',
     menu: [
       { id: 'mela', it: 'una mela', price: 1, hunger: 8 },
-      { id: 'pesca', it: 'una pesca', price: 2, hunger: 10 },
-      { id: 'cestino', it: 'un cestino di frutta', price: 5, hunger: 28 },
+      { id: 'pesca', it: 'una pesca', price: 1, hunger: 10 },
+      { id: 'cestino', it: 'un cestino di frutta', price: 2, hunger: 28 },
     ],
   },
   luca: {
@@ -64,9 +65,9 @@ export const NPCS = {
     greetFirst: 'Ehi, ciao! Benvenuto al chiosco. Gelato? Pizzetta?',
     greetAgain: 'Ciao amico! Cosa prendi?',
     menu: [
-      { id: 'gelato', it: 'un gelato', price: 3, hunger: 12 },
-      { id: 'pizzetta', it: 'una pizzetta', price: 4, hunger: 26 },
-      { id: 'granita', it: 'una granita', price: 2, hunger: 8 },
+      { id: 'gelato', it: 'un gelato', price: 1, hunger: 12 },
+      { id: 'pizzetta', it: 'una pizzetta', price: 2, hunger: 26 },
+      { id: 'granita', it: 'una granita', price: 1, hunger: 8 },
     ],
   },
   sofia: {
@@ -130,6 +131,20 @@ export const INTERRUPTS = [
   { id: 'tomorrow', npc: 'marco', line: 'Domani lavori anche tu? A che ora vieni?', note: 'You ask if they work tomorrow and at what time.' },
   { id: 'customers', npc: 'marco', line: 'Quanti clienti oggi! Sei stanco?', note: 'The restaurant is busy; you ask if they are tired.' },
   { id: 'plates', npc: 'marco', line: 'Quanti piatti hai lavato? Dieci? Venti?', note: 'You joke about how many plates they washed; numbers practice.' },
+];
+
+// Seeded "openers": a townsperson walks up to the player and starts talking with one of these.
+export const OPENERS = [
+  { id: 'name', line: 'Scusa, sei nuovo qui? Come ti chiami?', note: 'You are curious about this new person. Ask their name and where they come from.' },
+  { id: 'time', line: 'Scusa, sai che ore sono?', note: 'You want to know the time. Thank them.' },
+  { id: 'church', line: 'Ciao! Sai dov\'è la chiesa?', note: 'You are looking for the church, at the top of the village. Ask if they know the way; thank them.' },
+  { id: 'weather', line: 'Che bella giornata, vero? Ti piace il mare?', note: 'Small talk about the weather and the sea.' },
+  { id: 'food', line: 'Ciao! Hai già mangiato oggi? Cosa ti piace mangiare?', note: 'Small talk about food.' },
+  { id: 'job', line: 'Ciao! Che lavoro fai?', note: 'You ask what work they do; tell them about yours.' },
+  { id: 'photo', line: 'Scusa, mi fai una foto, per favore?', note: 'You ask them to take a photo of you with the village behind. Thank them a lot.' },
+  { id: 'lost', line: 'Mi scusi, dov\'è il porto?', note: 'You are lost and looking for the harbour (il porto), down by the sea.' },
+  { id: 'cat', line: 'Hai visto un gatto arancione? È il mio gatto!', note: 'You lost your orange cat. Ask if they have seen it; stay calm and friendly.' },
+  { id: 'wine', line: 'Ti piace il vino? Qui facciamo lo Sciacchetrà!', note: 'You are proud of the local sweet wine and the vineyards on the terraces.' },
 ];
 
 export const NPC_IDS = Object.keys(NPCS);

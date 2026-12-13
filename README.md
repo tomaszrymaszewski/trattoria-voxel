@@ -6,46 +6,58 @@ spoken voice. You work for coins, spend them on food, and find a bed for the nig
 
 ## The game so far
 
-- **Start screen:** enter your name and country, then Play (or Continue / New game when there is a
-  save) and Settings. Name and country stay in memory for this session only and are passed to the
-  NPC prompt, so Marco can greet you by name. They are not saved.
-- **Saving:** progress goes to `localStorage`: seed, position, clock, coins, hunger, tiredness, job
+- **Start screen:** Play (or Continue / New game when there is a save) and Settings. There is no
+  name or country to fill in: nobody in town knows you, so introduce yourself in Italian. Each
+  person only learns your name if you tell them.
+- **Saving:** progress goes to `localStorage`: seed, position, clock, coins, hunger, energy, job
   progress and the conversation with each person. It saves every 10 s, on pause and quit, and when the tab is hidden.
 - **Settings:** microphone and speaker dropdowns built from `navigator.mediaDevices.enumerateDevices`.
   The chosen mic is used for recording. The chosen speaker is applied with `AudioContext.setSinkId`
   in browsers that support it (Chrome, Edge); elsewhere the menu says so and audio uses the default
   speaker. "Test speaker" plays a short chime.
-- **Town:** a seeded 128 × 128 m town. The trattoria sits at the centre with a piazza (fountain,
-  benches, market stalls) in front of it. One edge of the map is sea and beach, with a pier.
-  Cobbled streets connect the areas, houses face the streets, and the outskirts have fields,
-  farmhouses and hills. `?seed=123` picks a world; a different seed gives a different town and
-  coast side.
+- **Town:** a seeded 256 × 256 m stretch of coast in the style of the Cinque Terre (Manarola). The sea
+  is always to the south. Tall, narrow pastel houses are stacked on steep terraces around a ravine,
+  with stairs and lanes stepping up from a tiny harbour with boats and a pier. The trattoria and the
+  piazza (fountain, benches, market stalls) sit in the middle of the main village. A church sits
+  higher up the slope. Two smaller hamlets lie further along the coast, linked by a cliff path and a
+  ridge trail through terraced vineyards and lemon groves, with farmhouses in the hills. Crossing
+  the map on foot takes a while. `?seed=123` picks a different village.
 - **Day and night:** one game clock (a day lasts 10 real minutes) drives the sun and moon, sky,
   fog and ambient light. Street lamps, windows and the trattoria lamps glow at night.
-- **HUD:** time, coins, a hunger bar and a tiredness meter. Both drain over the day, and tiredness
-  drains 1.5× faster while working. Below 30 % a hint appears; when tired you also walk up to 30 %
-  slower and the screen edges darken.
+- **HUD:** time, coins, a hunger bar and an **energy** bar (*energia*). Both drain over the day, and
+  energy drains 1.5× faster while working. Below 30 % a hint appears; on low energy you also walk up to
+  30 % slower and the screen edges darken.
 - **Hints:** a small panel under the meters always says what to do next ("Press E to talk to Anna",
   "Hold Space to speak", "Go to the kitchen to wash dishes", "You're hungry: buy food", …), with an
   Italian phrase to try when it helps. A marker on screen points at the current goal (Marco, the
   sink, the nearest food, the hotel).
-- **Work:** Marco offers you a job washing dishes. When he does, a hint tells you to end the
-  conversation and go to the sink in the kitchen; it disappears once you start. Press E at the sink
-  to work. Time runs 6× faster while you wash, you earn 5 coins per game hour (the coin counter
-  ticks up), and tiredness drains faster. Now and then Rosa (the cook) or Marco talks to you; time
-  slows back down and you have to answer before you can get back to work. When and what they ask is
-  seeded per day and shift, so it varies but replays the same for the same save. Press E or walk
-  away to stop. You stop automatically when too hungry or too tired.
-- **Food:** Anna (panini) and Giuseppe (fruit) at the market stalls, Luca at the beach kiosk and
+- **Work:** Marco offers you a job washing dishes. Press E at the sink in the kitchen to work. Time
+  runs 6× faster while you wash, you earn **1 coin per game hour**, and energy drains faster. While
+  you work, customers walk into the trattoria, order at the bar from Marco, sit down to eat and leave
+  again. Now and then Rosa (the cook) or Marco talks to you, and you have to answer before you can
+  get back to work. Press E or walk away to stop. You stop automatically when too hungry or out of
+  energy.
+- **Food:** Anna (panini) and Giuseppe (fruit) at the market stalls, Luca at the harbour kiosk and
   Marco in the trattoria sell food. Order in Italian; a successful order spends coins and fills the
   hunger bar. Without enough coins they refuse.
-- **Sleep:** ask Sofia at the **Hotel Sole** near the square for a room (10 coins; no coins, no
-  room), or ask anyone if you can sleep at their house. Each person decides from their personality
-  and a seeded roll per day, so some say yes and some refuse. Sleeping fades to black, moves the
-  clock to 07:00 the next morning, fills tiredness and lowers hunger a little.
-- **People:** Marco and Rosa (trattoria), Anna and Giuseppe (market), Sofia (hotel), Paolo and
-  Giulia (square), Luca and Chiara (beach), Franco (farmhouse). Each has a short personality, a job
-  and their own Italian voice. They all use the same conversation module and voice pipeline.
+- **Sleep:** only when your energy is low (below 35). Ask Sofia at the **Hotel Sole** for a room
+  (5 coins), or ask someone if you can sleep at their house; each person decides from their
+  personality and a seeded roll per day. Agreeing doesn't put you to sleep on the spot: press **E**
+  next to your host when you're ready ("go to bed"). Walking away cancels it. While you still have
+  energy, nobody offers a bed (just mentioning a bed does nothing). Sleeping moves the clock to 07:00,
+  fills energy and lowers hunger a little.
+- **Town life:** townspeople walk the streets with pathfinding on the town grid. They visit the
+  fountain, benches, stalls, viewpoints, the harbour and the church, sit down for a while, and go home
+  at night. Now and then one of them walks up to you and starts a conversation ("Scusa, sai che ore
+  sono?", "Sei nuovo qui? Come ti chiami?", …).
+- **Things to do:** each teaches a word or two. Drink at the fountain (*l'acqua*, a bit of energy),
+  sit on a bench to rest, admire the viewpoints, ring the church bell, fish from the pier (sometimes
+  you catch something to eat), pick grapes in the vineyards, look at the boats in the harbour and
+  pet the cats.
+- **People:** Marco and Rosa (trattoria), Anna and Giuseppe (market), Sofia (hotel), Luca (harbour
+  kiosk), and Paolo, Giulia, Chiara and Franco, who wander around town. There are also nameless
+  passers-by. Each named person has a short personality, a job and their own Italian voice, and
+  they all use the same conversation module and voice pipeline.
 
 ## How the voice works
 
@@ -115,7 +127,7 @@ An explicit `?seed=` starts that world; without it, Continue resumes your saved 
 | Key | Action |
 |---|---|
 | W A S D | move |
-| E | talk to the person next to you; at the kitchen sink, start or stop washing dishes |
+| E | talk to the person next to you; at the kitchen sink, start or stop washing dishes; use things around town (fountain, bench, bell, pier, vines, cats); go to bed once someone gave you one |
 | hold Space | speak (release when done; taps under 300 ms are ignored) |
 | Esc | leave the conversation; otherwise open the pause menu (Resume, Settings, Quit to start screen) |
 

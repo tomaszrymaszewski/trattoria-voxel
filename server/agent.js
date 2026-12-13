@@ -8,7 +8,7 @@
 //   Managed LLMs:     https://developers.deepgram.com/docs/voice-agent-llm-models
 //   KeepAlive:        https://developers.deepgram.com/docs/agent-keep-alive
 import { WebSocketServer, WebSocket } from 'ws';
-import { NPCS, INTERRUPTS, HOTEL_NAME, HOTEL_PRICE, WORK_PAY_PER_HOUR } from '../shared/npcs.js';
+import { NPCS, INTERRUPTS, OPENERS, HOTEL_NAME, HOTEL_PRICE, WORK_PAY_PER_HOUR, SLEEPY_BELOW } from '../shared/npcs.js';
 
 const AGENT_URL = process.env.DEEPGRAM_AGENT_URL || 'wss://agent.deepgram.com/v1/agent/converse';
 const MAX_HISTORY = 24;
@@ -27,25 +27,24 @@ const COMMON =
   ' Speak ONLY Italian, at beginner (A1-A2) level, with short simple sentences. Never switch to English. If the player seems lost, rephrase more simply, still in Italian. Keep replies under 25 words. Never use emoji.';
 
 const TOWN_FACTS =
-  ` Town facts (use them only if useful): Marco's trattoria is in the centre of town, on the square. Anna sells panini and Giuseppe sells fruit at the market stalls on the square. Luca has a kiosk on the beach. Sofia works at the ${HOTEL_NAME}, a small hotel near the square; a room costs ${HOTEL_PRICE} coins (monete). Rosa is the cook in Marco's kitchen.`;
+  ` You live in a small village of the Cinque Terre, built on a steep hill above the sea, with colourful tall houses, a little harbour with boats, a church at the top and vineyards on terraces. Town facts (use them only if useful): Marco's trattoria is in the middle of the village, on the piazza. Anna sells panini and Giuseppe sells fruit at the stalls on the piazza. Luca has a kiosk at the harbour. Sofia works at the ${HOTEL_NAME}, near the piazza; a room costs ${HOTEL_PRICE} coins (monete). Rosa is the cook in Marco's kitchen.`;
 
-// The browser sends the player's name/country (kept in memory only). Keep it short and harmless.
-const clean = (s) => String(s || '').replace(/[\u0000-\u001f<>{}"\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
-function sanitizeProfile(p) {
-  return { name: clean(p?.name), country: clean(p?.country) };
-}
+const STRANGER =
+  ' You do not know the player yet: you do not know their name or where they come from unless they told you earlier in this conversation. If you want to know, ask them.';
 // Game context from the browser: only known ids, numbers and booleans get through.
 function sanitizeContext(c = {}) {
   const npc = NPCS[c?.npc] ? c.npc : 'marco';
   const num = (v, a, b, d) => (Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
-  const interrupt = INTERRUPTS.find((x) => x.id === c?.interrupt && x.npc === npc) || null;
+  const interrupt = INTERRUPTS.find((x) => x.id === c?.interrupt && x.npc === npc) || OPENERS.find((x) => x.id === c?.opener) || null;
   return {
     npc,
     coins: Math.floor(num(c?.coins, 0, 99999, 0)),
     hour: num(c?.hour, 0, 24, 12),
+    energy: num(c?.energy, 0, 100, 100),
     canHost: c?.canHost === true,
     hasJob: c?.hasJob === true,
     interrupt,
+    opener: !!OPENERS.find((x) => x.id === c?.opener),
   };
 }
 
@@ -53,16 +52,15 @@ const fn = (name, description, properties = {}, required = []) => ({
   name, description, parameters: { type: 'object', properties, required }, defer_until_eot: true,
 });
 
-function promptFor(profile, ctx) {
+function promptFor(ctx) {
   const id = ctx.npc;
   const npc = NPCS[id];
   let p = id === 'marco' ? SYSTEM_PROMPT : `You are ${npc.name}, ${npc.role} in a small seaside town in Italy. ${npc.personality || ''}${COMMON}`;
   if (id === 'marco') p += ' Never use emoji.';
-  p += TOWN_FACTS;
-  if (profile.name) p += ` The player's name is ${profile.name}; use it when you address them and do not ask for it again.`;
-  if (profile.country) p += ` The player comes from ${profile.country}; you may ask about it in simple Italian.`;
+  p += TOWN_FACTS + STRANGER;
   const hh = Math.floor(ctx.hour);
-  p += ` It is about ${hh}:00. The player has ${ctx.coins} coins (monete).`;
+  const sleepy = ctx.energy < SLEEPY_BELOW;
+  p += ` It is about ${hh}:00. The player has ${ctx.coins} coins (monete). The player ${sleepy ? 'looks very tired' : 'does not look tired at all'}.`;
 
   if (id === 'marco') {
     p += ctx.hasJob
@@ -73,14 +71,18 @@ function promptFor(profile, ctx) {
     const list = npc.menu.map((m) => `${m.it} (${m.id}) ${m.price} monete`).join(', ');
     p += ` You sell food. Your menu: ${list}. When the player clearly orders one item, call the function sell_food with that item id. The function result says if the player paid. If they do not have enough coins, say kindly that they cannot pay and suggest something cheaper or working for Marco. Never give food for free.`;
   }
-  if (npc.hotel) {
-    p += ` You rent rooms for ${HOTEL_PRICE} coins per night. When the player asks for a room or a bed, call the function book_room. If the result says they cannot pay, refuse politely: no money, no room. If they pay, say goodnight (buonanotte).`;
+  if (!sleepy) {
+    p += ` If the player talks about sleeping or a bed, just chat about it: they do not look tired, it is not time to sleep${npc.hotel ? `, but rooms cost ${HOTEL_PRICE} coins per night if they come back later when tired` : ''}. Do not offer a bed now.`;
+  } else if (npc.hotel) {
+    p += ` You rent rooms for ${HOTEL_PRICE} coins per night. Only when the player clearly asks to rent a room for tonight, call the function book_room. If the result says they cannot pay, refuse politely: no money, no room. If they pay, give them the key and say goodnight (buonanotte).`;
   } else if (ctx.canHost) {
-    p += ' If the player asks to sleep at your house tonight, you agree kindly and call the function offer_bed, then say goodnight.';
+    p += ' Only if the player clearly asks to sleep at your house tonight, you agree kindly and call the function offer_bed, then say goodnight.';
   } else {
     p += ` If the player asks to sleep at your house, refuse politely with a short reason that fits your personality, and suggest the ${HOTEL_NAME} near the square.`;
   }
-  if (ctx.interrupt) {
+  if (ctx.interrupt && ctx.opener) {
+    p += ` You just walked up to the player in the street and said: "${ctx.interrupt.line}" ${ctx.interrupt.note} Keep it short and friendly, then say goodbye.`;
+  } else if (ctx.interrupt) {
     p += ` Right now the player is washing dishes in the trattoria kitchen. You have just said to them: "${ctx.interrupt.line}" ${ctx.interrupt.note} Wait for their answer, reply in one short sentence, then tell them to go back to work (for example "Bene, torna al lavoro!").`;
   }
   return p;
@@ -94,17 +96,17 @@ function functionsFor(ctx) {
     list.push(fn('sell_food', 'Sell one food item to the player. Returns whether they could pay.', {
       item: { type: 'string', enum: npc.menu.map((m) => m.id), description: 'The id of the item the player ordered.' },
     }, ['item']));
-  if (npc.hotel) list.push(fn('book_room', `Rent the player a room for tonight (${HOTEL_PRICE} coins). Returns whether they could pay.`));
-  else if (ctx.canHost) list.push(fn('offer_bed', 'Call when you agree that the player can sleep at your house tonight.'));
+  const sleepy = ctx.energy < SLEEPY_BELOW;
+  if (sleepy && npc.hotel) list.push(fn('book_room', `Rent the player a room for tonight (${HOTEL_PRICE} coins), only after they clearly ask for one. Returns whether they could pay.`));
+  else if (sleepy && ctx.canHost) list.push(fn('offer_bed', 'Call only after the player clearly asked to sleep at your house tonight and you agree.'));
   return list;
 }
 
-function greetingFor(profile, ctx, again) {
+function greetingFor(ctx, again) {
   if (ctx.interrupt) return ctx.interrupt.line;
-  if (ctx.npc === 'marco') return again ? GREETING_AGAIN : profile.name ? `Buongiorno, ${profile.name}! Benvenuto nella mia trattoria. Io sono Marco. Come stai?` : GREETING_FIRST;
+  if (ctx.npc === 'marco') return again ? GREETING_AGAIN : GREETING_FIRST;
   const npc = NPCS[ctx.npc];
-  if (again) return npc.greetAgain;
-  return profile.name ? npc.greetFirst.replace(/^(\S+?)([!.,])/, `$1, ${profile.name}$2`) : npc.greetFirst;
+  return again ? npc.greetAgain : npc.greetFirst;
 }
 
 function sanitizeHistory(raw) {
@@ -115,9 +117,8 @@ function sanitizeHistory(raw) {
     .map((m) => ({ type: 'History', role: m.role, content: m.content.slice(0, 1000) }));
 }
 
-export function buildSettings(history = [], profileIn = {}, ctxIn = {}) {
+export function buildSettings(history = [], ctxIn = {}) {
   const messages = sanitizeHistory(history);
-  const profile = sanitizeProfile(profileIn);
   const ctx = sanitizeContext(ctxIn);
   const think = {
     // Groq-hosted gpt-oss-20b (Apache-2.0 open weights), managed by Deepgram: no extra key needed.
@@ -126,7 +127,7 @@ export function buildSettings(history = [], profileIn = {}, ctxIn = {}) {
       model: process.env.DEEPGRAM_THINK_MODEL || 'openai/gpt-oss-20b',
       temperature: 0.6,
     },
-    prompt: promptFor(profile, ctx),
+    prompt: promptFor(ctx),
   };
   const functions = functionsFor(ctx);
   if (functions.length) think.functions = functions;
@@ -142,7 +143,7 @@ export function buildSettings(history = [], profileIn = {}, ctxIn = {}) {
       listen: { provider: { type: 'deepgram', model: process.env.DEEPGRAM_STT_MODEL || 'nova-3', language: 'it' } },
       think,
       speak: { provider: { type: 'deepgram', model: voice } },
-      greeting: greetingFor(profile, ctx, messages.length > 0),
+      greeting: greetingFor(ctx, messages.length > 0),
     },
   };
   if (messages.length) settings.agent.context = { messages };
@@ -175,7 +176,7 @@ function handleSession(client) {
   let turn = null; // per-turn timing { release, user, reply, userText, replyText }
   let firstAudioLogged = false;
 
-  function connectUpstream(history, profile, context) {
+  function connectUpstream(history, context) {
     upstream = new WebSocket(AGENT_URL, { headers: { Authorization: `Token ${key}` } });
 
     upstream.on('unexpected-response', (_req, res) => {
@@ -213,7 +214,7 @@ function handleSession(client) {
       try { msg = JSON.parse(text); } catch { /* forward as-is */ }
       switch (msg?.type) {
         case 'Welcome':
-          sendJson(upstream, buildSettings(history, profile, context));
+          sendJson(upstream, buildSettings(history, context));
           ready = true;
           break;
         case 'SettingsApplied':
@@ -266,7 +267,7 @@ function handleSession(client) {
     try { msg = JSON.parse(data.toString()); } catch { return; }
     if (msg.type === 'Start' && !upstream) {
       clearTimeout(startTimer);
-      connectUpstream(msg.history, msg.profile, msg.context);
+      connectUpstream(msg.history, msg.context);
     } else if (msg.type === 'InjectUserMessage' && ready && upstream?.readyState === WebSocket.OPEN) {
       // typed player turn (used by the debug handle / tests)
       sendJson(upstream, { type: 'InjectUserMessage', content: String(msg.content || '').slice(0, 300) });

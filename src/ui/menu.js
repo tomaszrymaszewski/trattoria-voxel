@@ -20,17 +20,13 @@ export function createMenus({ root, onPlay, onNewGame, onResume, onQuit }) {
   title.innerHTML = `
     <h1>Trattoria</h1>
     <p class="menu-sub">Impara l'italiano parlando &middot; learn Italian by talking</p>
-    <label>Your name <input class="menu-name" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Anna"></label>
-    <label>Your country <input class="menu-country" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Poland"></label>
-    <p class="menu-note">Only used so the people you meet can talk to you. It is kept in memory for this session and not saved.</p>
+    <p class="menu-note">Introduce yourself to the people you meet, in Italian. Nobody knows you yet.</p>
     <div class="menu-buttons">
       <button class="menu-btn menu-primary" data-act="play">Play</button>
       <button class="menu-btn" data-act="new" hidden>New game</button>
       <button class="menu-btn" data-act="settings">Settings</button>
     </div>
     <p class="menu-save"></p>`;
-  const nameIn = title.querySelector('.menu-name');
-  const countryIn = title.querySelector('.menu-country');
   const playBtn = title.querySelector('[data-act=play]');
   const newBtn = title.querySelector('[data-act=new]');
   const saveNote = title.querySelector('.menu-save');
@@ -71,7 +67,7 @@ export function createMenus({ root, onPlay, onNewGame, onResume, onQuit }) {
     pause.hidden = which !== 'pause';
     set.hidden = which !== 'settings';
     if (which === 'settings') refreshDevices();
-    if (which === 'title') nameIn.focus({ preventScroll: true });
+    if (which === 'title') playBtn.focus({ preventScroll: true });
   }
 
   function fill(select, devices, saved, fallbackName) {
@@ -111,8 +107,8 @@ export function createMenus({ root, onPlay, onNewGame, onResume, onQuit }) {
   layer.addEventListener('click', async (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (!act) return;
-    if (act === 'play') onPlay({ name: nameIn.value, country: countryIn.value });
-    else if (act === 'new') onNewGame({ name: nameIn.value, country: countryIn.value });
+    if (act === 'play') onPlay();
+    else if (act === 'new') onNewGame();
     else if (act === 'resume') onResume();
     else if (act === 'quit') onQuit();
     else if (act === 'settings') { settingsFrom = current; show('settings'); }
@@ -124,7 +120,7 @@ export function createMenus({ root, onPlay, onNewGame, onResume, onQuit }) {
       refreshDevices();
     }
   });
-  title.addEventListener('keydown', (e) => { if (e.key === 'Enter') onPlay({ name: nameIn.value, country: countryIn.value }); });
+
   // keep game keys (WASD, E, Space) out of the form fields
   layer.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); }); // Esc is handled by the game
 
@@ -139,6 +135,5 @@ export function createMenus({ root, onPlay, onNewGame, onResume, onQuit }) {
     showSettingsBack: () => show(settingsFrom),
     hide: () => show(null),
     current: () => current,
-    setNameCountry(n, c) { nameIn.value = n || ''; countryIn.value = c || ''; },
   };
 }

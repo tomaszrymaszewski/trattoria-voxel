@@ -1,6 +1,6 @@
 // One shared conversation module for every NPC.
 //
-// export function createConversation({ uiRoot, getProfile?, getContext?, onFunction?, onAssistantText?, onHistory? }) -> {
+// export function createConversation({ uiRoot, getContext?, onFunction?, onAssistantText?, onHistory? }) -> {
 //   open(npc, { forced }?): void  // npc = { id, name }; forced = the NPC spoke first and the player must answer
 //   close(): void                 // leave conversation mode (Esc also closes it internally)
 //   isOpen(): boolean             // main loop freezes player movement while true
@@ -58,11 +58,10 @@ function el(tag, cls, html) {
   return e;
 }
 
-// Optional hooks: getProfile() -> {name, country} for the NPC prompt; onHistory(history) is called
+// Optional hooks: getContext(npcId) -> game context for the NPC prompt; onHistory(history) is called
 // whenever the transcript changes so the game can save it.
 export function createConversation({
   uiRoot,
-  getProfile = () => ({}),
   getContext = () => ({}),
   onFunction = () => 'ok',
   onAssistantText = () => {},
@@ -196,7 +195,6 @@ export function createConversation({
     dropAgentAudio = false;
     conn = connectAgent({
       history: history.slice(-MAX_HISTORY),
-      profile: getProfile(),
       context: { ...getContext(npc.id), npc: npc.id },
       onEvent,
       onAudio,

@@ -25,19 +25,24 @@ export function createVillager(scene, look, pos, yaw = 0, { ghost = true } = {})
   const body = pivot(root, 0, 0, 0);
   const wide = L.build;
 
-  // legs / skirt
+  // legs (pivots at the hip so they can walk and sit) / skirt
+  const legs = [];
   if (L.lower === 'skirt') {
     for (const x of [-0.1, 0.1]) {
-      part(body, 0.14, 0.4, 0.16, L.skin, x, 0.2, 0);
-      part(body, 0.16, 0.08, 0.22, L.shoes, x, 0.04, 0.03);
+      const leg = pivot(body, x, 0.62, 0);
+      part(leg, 0.14, 0.45, 0.16, L.skin, 0, -0.38, 0);
+      part(leg, 0.16, 0.08, 0.22, L.shoes, 0, -0.58, 0.03);
+      legs.push(leg);
     }
     part(body, 0.5 * wide, 0.42, 0.34, L.lowerColor, 0, 0.5, 0);
   } else {
     const shorts = L.lower === 'shorts';
     for (const x of [-0.11, 0.11]) {
-      part(body, 0.19, shorts ? 0.26 : 0.6, 0.21, L.lowerColor, x, shorts ? 0.47 : 0.3, 0);
-      if (shorts) part(body, 0.15, 0.34, 0.17, L.skin, x, 0.17, 0);
-      part(body, 0.21, 0.09, 0.27, L.shoes, x, 0.045, 0.03);
+      const leg = pivot(body, x, 0.62, 0);
+      part(leg, 0.19, shorts ? 0.26 : 0.6, 0.21, L.lowerColor, 0, shorts ? -0.15 : -0.32, 0);
+      if (shorts) part(leg, 0.15, 0.34, 0.17, L.skin, 0, -0.45, 0);
+      part(leg, 0.21, 0.09, 0.27, L.shoes, 0, -0.575, 0.03);
+      legs.push(leg);
     }
   }
   const torso = pivot(body, 0, 0.62, 0);
@@ -105,8 +110,10 @@ export function createVillager(scene, look, pos, yaw = 0, { ghost = true } = {})
   const anchor = pivot(head, 0, 0.85, 0);
   const tmp = new THREE.Vector3();
   const home = yaw;
-  let baseYaw = yaw, talkT = 0;
+  let baseYaw = yaw, talkT = 0, walkPhase = 0, swing = 0, sit = 0;
   const phase = Math.random() * 10; // idle desync only (purely visual)
+  // motion (set by the town-life brain): { moving, speed, yaw, sitting, facing }
+  const motion = { moving: false, speed: 0, yaw, sitting: false, facing: yaw };
 
   function update(dt, t, playerPos, open, speaking) {
     t += phase;
@@ -114,11 +121,21 @@ export function createVillager(scene, look, pos, yaw = 0, { ghost = true } = {})
     torso.scale.y = 1 + breath * 0.012;
     const dx = playerPos.x - root.position.x, dz = playerPos.z - root.position.z;
     const toPlayer = Math.atan2(dx, dz);
-    const near = dx * dx + dz * dz < 16;
-    const rel = Math.atan2(Math.sin(toPlayer - home), Math.cos(toPlayer - home));
-    const want = open ? toPlayer : near ? home + Math.max(-0.7, Math.min(0.7, rel * 0.6)) : home;
-    baseYaw = dampAngle(baseYaw, want, open ? 6 : 2, dt);
+    const near = dx * dx + dz * dz < 16 && !motion.moving;
+    const rest = motion.facing;
+    const rel = Math.atan2(Math.sin(toPlayer - rest), Math.cos(toPlayer - rest));
+    const want = open ? toPlayer : motion.moving ? motion.yaw : near && !motion.sitting ? rest + Math.max(-0.7, Math.min(0.7, rel * 0.6)) : rest;
+    baseYaw = dampAngle(baseYaw, want, open || motion.moving ? 8 : 2, dt);
     root.rotation.y = baseYaw;
+    // walk cycle / sitting
+    const mv = motion.moving ? Math.min(1, motion.speed / 1.2) : 0;
+    swing += (mv - swing) * (1 - Math.exp(-10 * dt));
+    walkPhase += dt * (3 + 6 * mv);
+    sit += ((motion.sitting ? 1 : 0) - sit) * (1 - Math.exp(-8 * dt));
+    const sw = Math.sin(walkPhase) * 0.65 * swing;
+    legs[0].rotation.x = sw - sit * 1.45;
+    legs[1].rotation.x = -sw - sit * 1.45;
+    body.position.y = Math.abs(Math.cos(walkPhase)) * 0.04 * swing - sit * 0.42;
     const relHead = Math.atan2(Math.sin(toPlayer - baseYaw), Math.cos(toPlayer - baseYaw));
     const headYaw = open ? 0 : near ? Math.max(-0.8, Math.min(0.8, relHead)) : Math.sin(t * 0.5) * 0.3;
     head.rotation.y += (headYaw - head.rotation.y) * (1 - Math.exp(-4 * dt));
@@ -126,15 +143,30 @@ export function createVillager(scene, look, pos, yaw = 0, { ghost = true } = {})
     const talk = speaking ? Math.abs(Math.sin(talkT * 11)) : 0;
     jaw.scale.y = 1 + talk * 1.6;
     jaw.position.y = 0.08 - talk * 0.03;
-    body.position.y = speaking ? Math.abs(Math.sin(talkT * 5.5)) * 0.025 : 0;
+    if (speaking) body.position.y += Math.abs(Math.sin(talkT * 5.5)) * 0.025;
     head.rotation.x = speaking ? Math.sin(talkT * 3.1) * 0.06 : head.rotation.x * 0.9;
-    arms[1].rotation.x = speaking ? -0.3 - Math.abs(Math.sin(talkT * 2.3)) * 0.6 : Math.sin(t * 0.9) * 0.04;
-    arms[0].rotation.x = speaking ? -Math.abs(Math.sin(talkT * 1.7 + 1)) * 0.3 : -Math.sin(t * 0.9) * 0.04;
+    arms[1].rotation.x = speaking ? -0.3 - Math.abs(Math.sin(talkT * 2.3)) * 0.6 : -sw * 0.8 + Math.sin(t * 0.9) * 0.04 - sit * 0.5;
+    arms[0].rotation.x = speaking ? -Math.abs(Math.sin(talkT * 1.7 + 1)) * 0.3 : sw * 0.8 - Math.sin(t * 0.9) * 0.04 - sit * 0.5;
   }
 
-  return { group: root, update, headWorld: () => anchor.getWorldPosition(tmp) };
+  return { group: root, update, motion, headWorld: () => anchor.getWorldPosition(tmp) };
 }
 
 function shadeHex(hex, k) {
   return '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
+}
+
+// A random townsperson look (seeded), for passers-by and trattoria customers.
+export function randomLook(rng) {
+  const skins = ['#f2c8a6', '#e8b48e', '#d9a07a', '#c78a5e', '#b97a52', '#8a5a3a'];
+  const hairs = ['#1e1612', '#3a2416', '#5a3a22', '#7a3e1e', '#c9862e', '#d8d4cc', '#2a1c14'];
+  const shirts = ['#3f7f8c', '#c0456a', '#e8a23a', '#4f7a4a', '#2f3f5f', '#f4f1e8', '#9a4a2e', '#6f8fae', '#d9473a', '#e8d27a'];
+  const lowers = ['#3a4f7a', '#4a3c30', '#2a2a33', '#5a3a6a', '#e8d8b0', '#4a5a6a'];
+  const lower = rng.pick(['trousers', 'trousers', 'skirt', 'shorts']);
+  return {
+    skin: rng.pick(skins), hair: rng.pick(hairs), hairStyle: rng.pick(['short', 'long', 'bun', 'curly', 'bald', 'short']),
+    shirt: rng.pick(shirts), lower, lowerColor: rng.pick(lowers),
+    hat: rng.chance(0.25) ? rng.pick(['straw', 'cap', 'beret']) : 'none', hatColor: rng.pick(['#e2c27a', '#3a3430', '#2f3a5a', '#d9b552']),
+    beard: rng.chance(0.15) ? rng.pick(hairs) : null, glasses: rng.chance(0.15), build: rng.range(0.95, 1.1),
+  };
 }

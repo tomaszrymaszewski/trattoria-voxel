@@ -1,13 +1,13 @@
 // Browser side of the /api/agent WebSocket (our server proxies it to the Deepgram Voice Agent).
 
-export function connectAgent({ history, profile, context, onEvent, onAudio, onClose }) {
+export function connectAgent({ history, context, onEvent, onAudio, onClose }) {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/api/agent`);
   ws.binaryType = 'arraybuffer';
   let settingsApplied = false;
   let closed = false;
 
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'Start', history, profile, context }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'Start', history, context }));
   ws.onmessage = (e) => {
     if (typeof e.data !== 'string') return onAudio(e.data);
     let msg;

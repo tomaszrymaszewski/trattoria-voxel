@@ -6,8 +6,9 @@
 import * as THREE from 'three';
 
 export const S = 0.5; // metres per voxel
-export const GW = 256; // grid width (x, cells) -> 128 m
-export const GD = 256; // grid depth (z, cells) -> 128 m
+export const GW = 512; // grid width (x, cells) -> 256 m
+export const GD = 512; // grid depth (z, cells) -> 256 m
+export const SEA_H = -30; // sea level (voxel levels); the trattoria floor is level 0
 export const BW = 22; // trattoria footprint (cells)
 export const BD = 16;
 export const BX0 = GW / 2 - BW / 2; // building min cell x
@@ -93,7 +94,7 @@ export class VoxelSet {
 }
 
 // Ground/collision grid shared by generation, collision and gameplay.
-export const T_GRASS = 0, T_COBBLE = 1, T_PATH = 2, T_BUILDING = 3, T_SAND = 4, T_WATER = 5, T_FIELD = 6, T_PIER = 7;
+export const T_GRASS = 0, T_COBBLE = 1, T_PATH = 2, T_BUILDING = 3, T_SAND = 4, T_WATER = 5, T_FIELD = 6, T_PIER = 7, T_ROCK = 8, T_STAIRS = 9;
 // Zones (grid.zone): where a cell lies in the town plan.
 export const Z_RURAL = 0, Z_TOWN = 1, Z_SQUARE = 2, Z_BEACH = 3, Z_SEA = 4;
 

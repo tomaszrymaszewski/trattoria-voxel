@@ -2,7 +2,7 @@
 // (static voxels split into tiles for culling) plus sea and ground planes.
 import * as THREE from 'three';
 import { makeRng } from './rng.js';
-import { VoxelSet, createGrid, GW, GD, S } from './voxels.js';
+import { VoxelSet, createGrid, GW, GD, S, SEA_H } from './voxels.js';
 import { buildTrattoria, makeSignTexture } from './trattoria.js';
 import { layoutTown, buildTownGround, placeTown } from './town.js';
 
@@ -43,33 +43,21 @@ export function buildWorld(scene, seed) {
   const winMesh = sets.winGlow.buildTiled(winMat, { cast: false, receive: false });
   root.add(statMesh, fadeMesh, glowMesh, glowFadeMesh, lampMesh, winMesh);
 
-  // ---- ground beyond the map (land), and the sea on the coast side ----
-  const half = (GW * S) / 2;
-  const BIG = 600;
-  const sea = layout.seaDir;
-  const dir = { south: [0, 1], north: [0, -1], east: [1, 0], west: [-1, 0] }[sea];
-  const land = new THREE.Mesh(new THREE.PlaneGeometry(BIG, BIG), new THREE.MeshStandardMaterial({ color: '#6f9a44', roughness: 1 }));
-  land.rotation.x = -Math.PI / 2;
-  // shift the land plane so its sea-side edge lies under the beach sand (sea cells stay uncovered)
-  const landEdge = half - 31 * S;
-  land.position.set(-dir[0] * (BIG / 2 - landEdge), -0.02, -dir[1] * (BIG / 2 - landEdge));
-  land.receiveShadow = true;
-  root.add(land);
-
+  // ---- the sea: one big plane at sea level all around (land voxels cover it inland), seabed below ----
+  const BIG = 900;
   const waterMat = new THREE.MeshStandardMaterial({
-    color: '#3f93b4', roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.78, depthWrite: false,
+    color: '#3f93b4', roughness: 0.18, metalness: 0.05, transparent: true, opacity: 0.8, depthWrite: false,
   });
   const water = new THREE.Mesh(new THREE.PlaneGeometry(BIG, BIG), waterMat);
   water.rotation.x = -Math.PI / 2;
-  // covers the sea strip inside the map (seabed voxels show through) and everything beyond the edge
-  const inland = 40 * S; // reaches under the beach; land voxels hide it there
-  water.position.set(dir[0] * (half - inland + BIG / 2), -0.16, dir[1] * (half - inland + BIG / 2));
+  water.position.set(0, SEA_H * S - 0.15, 0);
   water.receiveShadow = true;
   root.add(water);
-  const seabed = new THREE.Mesh(new THREE.PlaneGeometry(BIG, BIG), new THREE.MeshStandardMaterial({ color: '#8c7a5a', roughness: 1 }));
+  const seabed = new THREE.Mesh(new THREE.PlaneGeometry(BIG, BIG), new THREE.MeshStandardMaterial({ color: '#6f6450', roughness: 1 }));
   seabed.rotation.x = -Math.PI / 2;
-  seabed.position.set(water.position.x, -1.1, water.position.z); // same footprint as the water; seabed voxels sit above it inside the map
+  seabed.position.set(0, (SEA_H - 7) * S, 0);
   root.add(seabed);
+  const sea = layout.seaDir;
 
   // "Trattoria" sign
   const signMat = new THREE.MeshStandardMaterial({
@@ -95,7 +83,7 @@ export function buildWorld(scene, seed) {
   const counts = {
     stat: sets.stat.count, fade: sets.fade.count, glow: sets.glow.count + sets.glowFade.count,
     lamps: placed.streetLamps.length, windows: sets.winGlow.count, tiles: statMesh.children.length,
-    houses: layout.houses.length, sea: sea,
+    houses: layout.houses.length, sea,
   };
   console.log(`[world] seed=${seed} built in ${Math.round(performance.now() - t0)}ms`, counts);
 

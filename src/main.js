@@ -1,7 +1,7 @@
 // Entry point: renderer, game loop, start screen / pause flow, saving.
 import * as THREE from 'three';
 import { createConversation } from './voice/conversation.js';
-import { seedFromUrl } from './world/rng.js';
+import { seedFromUrl, makeRng } from './world/rng.js';
 import { buildWorld } from './world/world.js';
 import { createPlayer } from './world/player.js';
 import { createMarco } from './world/marco.js';
@@ -9,15 +9,16 @@ import { createFollowCamera } from './world/camera.js';
 import { createPostFX } from './world/postfx.js';
 import { S, cellX, cellZ, gidx, GW, GD } from './world/voxels.js';
 import { createMenus } from './ui/menu.js';
-import { getProfile, setProfile } from './game/session.js';
 import { loadSave, writeSave, clearSave } from './game/save.js';
-import { createState, resetState, restoreState, serializeState, tickState, tiredFactor, addCoins, eat, sleepUntilMorning, hostRoll, clockText } from './game/state.js';
+import { createState, resetState, restoreState, serializeState, tickState, tiredFactor, addCoins, eat, rest, sleepUntilMorning, hostRoll, clockText } from './game/state.js';
 import { createDayNight, createLampPool } from './world/daynight.js';
 import { createHud } from './ui/hud.js';
 import { createVillager, LOOKS } from './world/villagers.js';
 import { createWork, STOP_HUNGER } from './game/work.js';
 import { computeHints } from './game/hints.js';
-import { NPCS, HOTEL_NAME, HOTEL_PRICE, INTERRUPTS, WORK_PAY_PER_HOUR } from '../shared/npcs.js';
+import { createTownLife } from './game/townlife.js';
+import { createInteractions } from './game/interact.js';
+import { NPCS, HOTEL_NAME, HOTEL_PRICE, INTERRUPTS, WORK_PAY_PER_HOUR, SLEEPY_BELOW } from '../shared/npcs.js';
 
 // ---- renderer / scene ------------------------------------------------------------------
 const app = document.getElementById('app');
@@ -62,6 +63,9 @@ let dirty = false;
 // ---- world (rebuilt when the seed changes) ---------------------------------------------------
 let world = null, grid = null, info = null, fadeGroup = null;
 let marco = null;
+let life = null; // town life: walking townspeople, customers, cats
+let pendingBed = null; // { npcId, where }: agreed to sleep somewhere; E near the host goes to bed
+let approach = null; // { id, opener }: an NPC walked up to the player and started talking
 let npcs = []; // { id, name, def, obj: { group, update, headWorld }, range }
 let pointLights = [], candleLight = null;
 let dayNight = null;
@@ -84,6 +88,7 @@ function loadWorld(newSeed) {
     scene.remove(candleLight);
     for (const n of npcs) { scene.remove(n.obj.group); disposeObject(n.obj.group); }
     npcs = [];
+    life?.dispose();
   }
   seed = newSeed;
   console.log(`[trattoria] seed ${seed}  (use ?seed=${seed} to revisit)`);
@@ -113,6 +118,11 @@ function loadWorld(newSeed) {
     npcs.push({ id, name: def.name, def, obj, range: id === 'marco' ? 2.5 : 2.4 });
   }
   marco = npcs.find((n) => n.id === 'marco').obj;
+  life = createTownLife({
+    scene, grid, info, npcs, rng: makeRng(seed).fork('life'),
+    busy: (id) => conv.current()?.id === id || pendingBed?.npcId === id,
+  });
+  pendingBed = null; approach = null;
   placePlayer(spawn.x, spawn.z);
   seedLabel.textContent = `seed ${seed}`;
 }
@@ -127,13 +137,14 @@ const work = createWork(state);
 let interrupt = null; // the INTERRUPTS entry of the current work interruption, if any
 const conv = createConversation({
   uiRoot: ui,
-  getProfile,
   getContext: (id) => ({
     coins: state.coins,
     hour: state.hour,
     hasJob: state.jobOffered,
     canHost: canHost(id),
+    energy: Math.round(state.tiredness),
     interrupt: interrupt && interrupt.npc === id ? interrupt.id : null,
+    opener: approach && approach.id === id ? approach.opener.id : null,
   }),
   onFunction: handleFunction,
   onAssistantText(id, text) {
@@ -153,6 +164,10 @@ goal.hidden = true;
 goal.innerHTML = '<span class="gm-label"></span><span class="gm-pin"></span>';
 ui.appendChild(goal);
 const goalLabel = goal.querySelector('.gm-label');
+const interactions = createInteractions({
+  state, hud, player, get life() { return life; }, get info() { return info; },
+  rng: makeRng((Date.now() & 0xffff) ^ 0x51ab), markDirty: () => { dirty = true; },
+});
 const fadeEl = document.createElement('div');
 fadeEl.className = 'sleep-fade';
 fadeEl.innerHTML = '<div class="sf-text"><div class="sf-title"></div><div class="sf-sub"></div></div>';
@@ -165,7 +180,7 @@ function giveJob() {
   if (state.jobOffered) return;
   state.jobOffered = true;
   dirty = true;
-  hud.toast(`<b>New job: dishwasher!</b> ${WORK_PAY_PER_HOUR} coins per hour at the kitchen sink`, 3500);
+  hud.toast(`<b>New job: dishwasher!</b> ${WORK_PAY_PER_HOUR} coin${WORK_PAY_PER_HOUR === 1 ? "" : "s"} per hour at the kitchen sink`, 3500);
 }
 
 function handleFunction(npcId, name, args) {
@@ -186,27 +201,38 @@ function handleFunction(npcId, name, args) {
     hud.toast(`Bought <b>${item.it}</b> · −${item.price} coins · hunger +${item.hunger}`);
     return `PAID: the player paid ${item.price} coins and now has ${state.coins}. Give them ${item.it}.`;
   }
+  const sleepy = state.tiredness < SLEEPY_BELOW;
+  if ((name === 'book_room' || name === 'offer_bed') && !sleepy)
+    return `Error: the player is not tired yet (energy ${Math.round(state.tiredness)}/100), so they cannot go to bed now. Say they can come back tonight when they are tired.`;
   if (name === 'book_room' && npc.hotel) {
     if (state.coins < HOTEL_PRICE)
       return `NOT PAID: the player has only ${state.coins} coins and a room costs ${HOTEL_PRICE}. Refuse politely: no room.`;
     addCoins(state, -HOTEL_PRICE);
     dirty = true;
     hud.toast(`Room at the ${HOTEL_NAME} · −${HOTEL_PRICE} coins`);
-    conv.closeAfterReply(() => goToSleep(`A room at the ${HOTEL_NAME}.`));
+    offerBed(npcId, `A room at the ${HOTEL_NAME}.`);
     return `PAID: the player paid ${HOTEL_PRICE} coins (now ${state.coins}). Give them the key and say goodnight.`;
   }
   if (name === 'offer_bed') {
     if (!canHost(npcId)) return 'Error: you do not want guests tonight. Refuse politely.';
     hud.toast(`<b>${npc.name}</b> lets you sleep at their house tonight`);
-    conv.closeAfterReply(() => goToSleep(`A bed at ${npc.name}'s house. Grazie, ${npc.name}!`));
+    offerBed(npcId, `A bed at ${npc.name}'s house. Grazie, ${npc.name}!`);
     return 'OK: the player will sleep at your house tonight. Say goodnight warmly.';
   }
   return `Error: ${name} is not available here.`;
 }
 
+// Agreeing to a bed doesn't knock you out: you press E next to your host when you're ready.
+function offerBed(npcId, where) {
+  pendingBed = { npcId, where };
+  dirty = true;
+  setTimeout(() => pendingBed?.npcId === npcId && hud.toast('<b>Press E</b> next to your host to go to bed (<i>andare a letto</i>)', 4200), 400);
+}
+
 let sleeping = false;
 function goToSleep(where) {
   if (sleeping) return;
+  pendingBed = null;
   sleeping = true;
   if (state.working) work.stop();
   keys.clear();
@@ -243,7 +269,7 @@ function stopWork(why) {
   work.stop();
   dirty = true;
   if (why === 'hungry') hud.toast('<b>Ho fame!</b> You are too hungry to keep working. Go and buy food.', 3800);
-  else if (why === 'tired') hud.toast('<b>Sono stanchissimo!</b> You are too tired to keep working. Find a bed.', 3800);
+  else if (why === 'tired') hud.toast('<b>Sono stanchissimo!</b> You have no energy left. Find a bed.', 3800);
   else hud.toast(`Shift over · ${state.coins} coins`);
 }
 
@@ -254,7 +280,9 @@ function interact() {
     if (state.hunger < STOP_HUNGER) return hud.toast('<b>Ho fame!</b> Eat something before you work.');
     return startWork();
   }
-  if (nearNpc) conv.open({ id: nearNpc.id, name: nearNpc.name });
+  if (nearBed) return goToSleep(pendingBed.where);
+  if (nearNpc) return conv.open({ id: nearNpc.id, name: nearNpc.name });
+  if (nearThing) return interactions.use(nearThing);
 }
 const seedLabel = document.createElement('div');
 seedLabel.className = 'seed-label';
@@ -348,13 +376,11 @@ function resumeGame() {
 
 const menus = createMenus({
   root: ui,
-  onPlay(profile) {
-    setProfile(profile);
+  onPlay() {
     const sv = resumable();
     if (sv) continueGame(sv); else startNewGame();
   },
-  onNewGame(profile) {
-    setProfile(profile);
+  onNewGame() {
     startNewGame();
   },
   onResume: resumeGame,
@@ -367,7 +393,7 @@ const menus = createMenus({
 // ---- input ----------------------------------------------------------------------------
 const keys = new Set();
 const typing = (e) => e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
-let nearNpc = null, nearSink = false;
+let nearNpc = null, nearSink = false, nearBed = false, nearThing = null;
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && !e.repeat) {
     if (mode === 'playing' && !conv.isOpen() && !sleeping) pauseGame(); // while talking, Esc only leaves the conversation
@@ -489,6 +515,8 @@ const clock = new THREE.Clock();
 let t = 0, saveTimer = 0;
 let tired = 0; // smoothed 0..1 tiredness effect
 let wasOpen = false;
+let marcoTalkT = 0; // Marco chats with a customer at the bar
+const rng0 = makeRng(1234);
 const focus = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -499,7 +527,10 @@ renderer.setAnimationLoop(() => {
   const pp = player.group.position;
 
   const talkNpc = open ? npcs.find((n) => n.id === conv.current()?.id) : null;
-  if (wasOpen && !open) interrupt = null; // conversation ended
+  if (wasOpen && !open) { // conversation ended
+    interrupt = null;
+    if (approach) { approach = null; life.clearApproach(); }
+  }
   wasOpen = open;
   if (playing && !sleeping) {
     // work: sped-up clock, pay, seeded interruptions
@@ -517,7 +548,30 @@ renderer.setAnimationLoop(() => {
     if (state.working && !conv.isOpen() && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => keys.has(k))) stopWork();
     tired += (tiredFactor(state) - tired) * (1 - Math.exp(-2 * dt));
     const scrub = state.working && !open;
-    player.update(dt, keys, open || state.working, grid, 1 - 0.3 * tired, scrub); // up to 30% slower when exhausted
+    const moveKey = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((k) => keys.has(k));
+    interactions.update(dt, moveKey && !open);
+    player.update(dt, keys, open || state.working || interactions.busy(), grid, 1 - 0.3 * tired, scrub); // up to 30% slower when exhausted
+    // town life: walkers, customers while working, NPCs coming up to talk
+    life.update(dt, t, state.hour, pp, {
+      working: state.working,
+      playerFree: !open && !state.working && !interactions.busy(),
+      onCustomer(ev, a) {
+        if (ev !== 'order') return;
+        marcoTalkT = 2.2;
+        const h = projectToScreen(a.obj.headWorld());
+        if (h.onScreen) hud.float(h.x, h.y, rng0.pick(['Un caffè, per favore!', 'Una pizza margherita!', 'Due spaghetti, grazie!', 'Un bicchiere di vino!', 'Il conto, per favore!']));
+      },
+    });
+    const w2 = !open && life.wantsToApproach();
+    if (w2) {
+      const who = npcs.find((n) => n.id === w2.id);
+      if (who) { approach = w2; conv.open({ id: who.id, name: who.name }); }
+      else life.clearApproach();
+    }
+    if (pendingBed) {
+      const host = npcs.find((n) => n.id === pendingBed.npcId);
+      if (!host || host.obj.group.position.distanceTo(pp) > 25) { pendingBed = null; hud.toast('You walked away: no bed for now.'); }
+    }
     if (talkNpc) player.faceTowards(talkNpc.obj.group.position, dt);
     else if (state.working) player.faceTowards(info.sink.pos, dt);
     saveTimer += dt;
@@ -533,11 +587,17 @@ renderer.setAnimationLoop(() => {
   for (const n of npcs) {
     const d = n.obj.group.position.distanceTo(pp);
     const isTalking = talkNpc === n;
-    if (d < 45 || isTalking || mode === 'title') n.obj.update(dt, t, pp, isTalking, isTalking && speaking);
+    const marcoTalk = n.id === 'marco' && marcoTalkT > 0;
+    if (d < 45 || isTalking || mode === 'title') n.obj.update(dt, t, pp, isTalking, (isTalking && speaking) || marcoTalk);
     if (playing && !open && !state.working && d < n.range && d < best) { best = d; nearNpc = n; }
   }
+  for (const a of life.agents) if (a.kind !== 'named' && a.obj.group.visible && a.obj.group.position.distanceTo(pp) < 45) a.obj.update(dt, t, pp, false, false);
+  marcoTalkT -= dt;
   nearSink = playing && !open && !state.working && pp.distanceTo(info.sink.stand) < 1.2;
   if (nearSink && state.jobOffered) nearNpc = null; // the sink wins over Rosa next to it
+  const bedHost = pendingBed && npcs.find((n) => n.id === pendingBed.npcId);
+  nearBed = !!bedHost && playing && !open && !sleeping && bedHost.obj.group.position.distanceTo(pp) < 3.2;
+  nearThing = playing && !open && !state.working && !nearBed && !nearNpc && !(nearSink && state.jobOffered) ? interactions.nearest(pp) : null;
 
   if (window.__trattoria?.overview) { /* camera positioned by a test script */ }
   else if (mode === 'title') cam.orbit(t, center);
@@ -545,12 +605,13 @@ renderer.setAnimationLoop(() => {
   focus.copy(mode === 'title' ? center : pp);
   const hour = mode === 'title' ? TITLE_HOUR : state.hour;
   sunDir.copy(dayNight.update(hour));
+  if (window.__trattoria?.overview) { scene.fog.near = 2000; scene.fog.far = 4000; }
   updateShadowCamera(focus);
   lampPool.update(dt, focus);
   if (mode !== 'title') {
     hud.update(state, dayNight.isNight());
     hud.setHints(mode === 'playing' && !sleeping ? computeHints({
-      state, talkingTo: talkNpc?.id, forced: conv.isForced(), working: state.working, nearSink, nearNpc,
+      state, talkingTo: talkNpc?.id, forced: conv.isForced(), working: state.working, nearSink, nearNpc, nearBed, nearThing,
       talkedToMarco: (conv.getHistories().marco || []).length > 0,
     }) : []);
   }
@@ -565,12 +626,12 @@ renderer.setAnimationLoop(() => {
     const s = projectToScreen(talkNpc.obj.headWorld());
     conv.setAnchor(s.x, s.y, s.onScreen);
   }
-  const promptAt = nearSink && state.jobOffered ? info.sink.pos : nearNpc ? nearNpc.obj.headWorld() : null;
+  const promptAt = nearBed ? bedHost.obj.headWorld() : nearSink && state.jobOffered ? info.sink.pos : nearNpc ? nearNpc.obj.headWorld() : nearThing ? nearThing.at : null;
   const ps = promptAt ? projectToScreen(promptAt) : null;
   const showPrompt = !!ps?.onScreen && !sleeping;
   prompt.classList.toggle('visible', showPrompt);
   if (showPrompt) {
-    const html = nearSink && state.jobOffered ? '<kbd>E</kbd> wash dishes' : `<kbd>E</kbd> talk to ${nearNpc.name}`;
+    const html = nearBed ? '<kbd>E</kbd> go to bed' : nearSink && state.jobOffered ? '<kbd>E</kbd> wash dishes' : nearNpc ? `<kbd>E</kbd> talk to ${nearNpc.name}` : `<kbd>E</kbd> ${nearThing.label}`;
     if (prompt.innerHTML !== html) prompt.innerHTML = html;
     prompt.style.transform = `translate(${ps.x}px, ${ps.y}px) translate(-50%, -100%)`;
   }
@@ -586,6 +647,9 @@ window.__trattoria = {
   get world() { return world; },
   get marco() { return marco; },
   get npcs() { return npcs; },
+  get life() { return life; },
+  get pendingBed() { return pendingBed; },
+  interactions,
   get info() { return info; },
   say: (text) => conv.debugSay(text), // debug: send typed text as the player's turn
   work, handleFunction, goToSleep, startWork, stopWork, INTERRUPTS,

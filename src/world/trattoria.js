@@ -487,7 +487,10 @@ export function buildTrattoria(grid, rng, sets) {
     minX: toX(BX0 + 0.7), maxX: toX(BX0 + BW - 0.7),
     minZ: toZ(BZ0 + 0.7), maxZ: toZ(BZ0 + BD - 0.45),
   };
-  return { lamps, candle, sign, doorCenter, marcoPos, rosaPos, sink, bounds, doorI: BX0 + DOOR[0] + 1 };
+  // where trattoria customers sit (facing their table)
+  const YAW = { n: 0, s: Math.PI, w: Math.PI / 2, e: -Math.PI / 2 };
+  const chairs = tables.flatMap((t) => t.chairs.map(([cx, cz, s]) => ({ pos: new THREE.Vector3(toX(BX0 + cx + 0.5), 0, toZ(BZ0 + cz + 0.5)), yaw: YAW[s] })));
+  return { lamps, candle, sign, doorCenter, marcoPos, rosaPos, sink, bounds, chairs, doorI: BX0 + DOOR[0] + 1 };
 }
 
 function barrelInterior(L, set, r, lx, lz, wood) {

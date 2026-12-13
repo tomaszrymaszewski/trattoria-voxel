@@ -1,4 +1,4 @@
-// In-game HUD: time of day (milestone 3), coins, hunger and tiredness (milestone 4).
+// In-game HUD: time of day (milestone 3), coins, hunger and energy (milestone 4).
 import './hud.css';
 import { clockText, LOW } from '../game/state.js';
 
@@ -17,8 +17,8 @@ export function createHud(root) {
     <div class="hud-meter hud-hunger" title="Hunger: drains over the day; eat to fill it">
       <span class="hud-label">Hunger <i>fame</i></span><span class="hud-bar"><span class="hud-fill"></span></span>
     </div>
-    <div class="hud-meter hud-tired" title="Tiredness: drains over the day, faster while working; sleep to fill it">
-      <span class="hud-label">Tiredness <i>stanchezza</i></span><span class="hud-bar"><span class="hud-fill"></span></span>
+    <div class="hud-meter hud-tired" title="Energy: drains over the day, faster while working; sleep (or rest on a bench) to fill it">
+      <span class="hud-label">Energy <i>energia</i></span><span class="hud-bar"><span class="hud-fill"></span></span>
     </div>
     <div class="hud-hints" aria-live="polite"></div>`;
   root.appendChild(el);

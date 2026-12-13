@@ -37,10 +37,15 @@ export function createPostFX(renderer, scene, camera) {
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.3, 0.5, 1.0);
   composer.addPass(bloom);
-  composer.addPass(new ShaderPass(VignetteShader));
+  const vignette = new ShaderPass(VignetteShader);
+  composer.addPass(vignette);
   composer.addPass(new OutputPass());
   return {
     composer,
+    // 0 = normal look; 1 = strongest "exhausted" vignette (tiredness effect)
+    setTired(f) {
+      vignette.uniforms.strength.value = 0.42 + 0.33 * f;
+    },
     setSize(w, h) {
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(w, h);

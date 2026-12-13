@@ -5,6 +5,37 @@ import { moveWithCollision } from './collision.js';
 
 const SPEED = 3.2; // m/s
 
+// Warm silhouette drawn only where the player is hidden behind something (houses, trees), so
+// the player never gets lost behind buildings in the town.
+const silhouetteMat = new THREE.MeshBasicMaterial({
+  color: '#ffd9a0', transparent: true, opacity: 0.38, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false,
+});
+// Ordering trick: the player itself is moved into the transparent pass (opacity 1) with a later
+// renderOrder than the silhouette. So the silhouette is tested only against the world's depth,
+// and the player then draws over it wherever it is actually visible.
+function addOccludedSilhouette(root) {
+  const meshes = [];
+  const own = new Map();
+  root.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  for (const m of meshes) {
+    if (!own.has(m.material)) {
+      const c = m.material.clone();
+      c.transparent = true;
+      c.opacity = 1;
+      own.set(m.material, c);
+    }
+    m.material = own.get(m.material);
+    m.renderOrder = 11;
+    const ghost = new THREE.Mesh(m.geometry, silhouetteMat);
+    ghost.position.copy(m.position);
+    ghost.rotation.copy(m.rotation);
+    ghost.scale.copy(m.scale);
+    ghost.renderOrder = 10; // after the opaque world, so the depth test sees what's in front
+    ghost.castShadow = ghost.receiveShadow = false;
+    m.parent.add(ghost);
+  }
+}
+
 export function createPlayer(scene, start) {
   const root = new THREE.Group();
   root.position.copy(start);
@@ -36,19 +67,20 @@ export function createPlayer(scene, start) {
   part(body, 0.46, 0.06, 0.28, '#7a4e2e', 0, 1.0, 0).rotation.z = 0.7;
   part(body, 0.1, 0.22, 0.22, '#7a4e2e', 0.27, 0.72, 0.02);
   bake(root);
+  addOccludedSilhouette(root);
 
   const vel = new THREE.Vector3();
   const want = new THREE.Vector3();
   let phase = 0, swing = 0, groundY = start.y;
 
-  function update(dt, keys, frozen, grid) {
+  function update(dt, keys, frozen, grid, speedMul = 1) {
     want.set(0, 0, 0);
     if (!frozen) {
       if (keys.has('KeyW') || keys.has('ArrowUp')) want.z -= 1;
       if (keys.has('KeyS') || keys.has('ArrowDown')) want.z += 1;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) want.x -= 1;
       if (keys.has('KeyD') || keys.has('ArrowRight')) want.x += 1;
-      if (want.lengthSq() > 0) want.normalize().multiplyScalar(SPEED);
+      if (want.lengthSq() > 0) want.normalize().multiplyScalar(SPEED * speedMul);
     }
     vel.lerp(want, 1 - Math.exp(-12 * dt));
     if (vel.lengthSq() < 1e-5) vel.set(0, 0, 0);

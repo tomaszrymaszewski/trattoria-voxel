@@ -11,7 +11,7 @@ import { S, cellX, cellZ, gidx, GW, GD } from './world/voxels.js';
 import { createMenus } from './ui/menu.js';
 import { getProfile, setProfile } from './game/session.js';
 import { loadSave, writeSave, clearSave } from './game/save.js';
-import { createState, resetState, restoreState, serializeState, tickState } from './game/state.js';
+import { createState, resetState, restoreState, serializeState, tickState, tiredFactor } from './game/state.js';
 import { createDayNight, createLampPool } from './world/daynight.js';
 import { createHud } from './ui/hud.js';
 
@@ -306,6 +306,7 @@ showTitle();
 // ---- loop -----------------------------------------------------------------------------
 const clock = new THREE.Clock();
 let t = 0, saveTimer = 0;
+let tired = 0; // smoothed 0..1 tiredness effect
 const focus = new THREE.Vector3();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -317,7 +318,8 @@ renderer.setAnimationLoop(() => {
 
   if (playing) {
     tickState(state, dt);
-    player.update(dt, keys, open, grid);
+    tired += (tiredFactor(state) - tired) * (1 - Math.exp(-2 * dt));
+    player.update(dt, keys, open, grid, 1 - 0.3 * tired); // up to 30% slower when exhausted
     if (open) player.faceTowards(marco.group.position, dt);
     saveTimer += dt;
     if (saveTimer > 10) { saveTimer = 0; saveNow(); }
@@ -349,6 +351,7 @@ renderer.setAnimationLoop(() => {
   prompt.classList.toggle('visible', showPrompt);
   if (showPrompt) prompt.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`;
 
+  fx.setTired(mode === 'playing' || mode === 'paused' ? tired : 0);
   fx.render();
 });
 

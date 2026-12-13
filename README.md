@@ -1,8 +1,31 @@
-# Trattoria — talk to Marco (Italian voice prototype)
+# Trattoria — learn Italian by talking (voxel game)
 
-A tiny voxel village (Vite + Three.js) where you walk up to **Marco**, the owner of a trattoria,
-and talk to him **out loud in Italian**. Marco answers in simple A1–A2 Italian, with subtitles above
-his head and a spoken voice.
+A small voxel town by the sea (Vite + Three.js) where you talk **out loud in Italian** with the
+people you meet. Marco, the owner of the trattoria in the middle of town, answers in simple A1–A2
+Italian, with subtitles above his head and a spoken voice.
+
+## The game so far
+
+- **Start screen:** enter your name and country, then Play (or Continue / New game when there is a
+  save) and Settings. Name and country stay in memory for this session only and are passed to the
+  NPC prompt, so Marco can greet you by name. They are not saved.
+- **Saving:** progress goes to `localStorage`: seed, position, clock, coins, hunger, tiredness and
+  the conversation with Marco. It saves every 10 s, on pause and quit, and when the tab is hidden.
+- **Settings:** microphone and speaker dropdowns built from `navigator.mediaDevices.enumerateDevices`.
+  The chosen mic is used for recording. The chosen speaker is applied with `AudioContext.setSinkId`
+  in browsers that support it (Chrome, Edge); elsewhere the menu says so and audio uses the default
+  speaker. "Test speaker" plays a short chime.
+- **Town:** a seeded 128 × 128 m town. The trattoria sits at the centre with a piazza (fountain,
+  benches, market stalls) in front of it. One edge of the map is sea and beach, with a pier.
+  Cobbled streets connect the areas, houses face the streets, and the outskirts have fields,
+  farmhouses and hills. `?seed=123` picks a world; a different seed gives a different town and
+  coast side.
+- **Day and night:** one game clock (a day lasts 10 real minutes) drives the sun and moon, sky,
+  fog and ambient light. Street lamps, windows and the trattoria lamps glow at night.
+- **HUD:** time, coins, a hunger bar and a tiredness meter. Both drain over the day, and tiredness
+  drains 1.5× faster while working. Below 30 % a hint appears; when tired you also walk up to 30 %
+  slower and the screen edges darken.
+- **Coming next:** work (the only way to earn coins), and food and lodging to spend them on.
 
 ## How the voice works
 
@@ -58,6 +81,7 @@ npm run dev
 
 This starts the API server on port 3001 and Vite on 5173. Vite proxies `/api`, including the
 `/api/agent` WebSocket, to the server. Open <http://localhost:5173>; add `?seed=123` for a specific world.
+An explicit `?seed=` starts that world; without it, Continue resumes your saved world.
 
 ## Controls
 
@@ -66,7 +90,7 @@ This starts the API server on port 3001 and Vite on 5173. Vite proxies `/api`, i
 | W A S D | move |
 | E | talk to Marco (when near him) |
 | hold Space | speak (release when done; taps under 300 ms are ignored) |
-| Esc | leave the conversation |
+| Esc | leave the conversation; otherwise open the pause menu (Resume, Settings, Quit to start screen) |
 
 Holding Space while Marco is talking interrupts him.
 
